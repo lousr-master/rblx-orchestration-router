@@ -1,0 +1,29 @@
+{
+  "_note": "Replace every EDIT-ME model name with a model your account/runner actually offers. Keys go in .env, never here. Any OpenAI-compatible endpoint works.",
+  "default_model": "gemini",
+  "max_attempts": 3,
+  "models": {
+    "local": {
+      "_note": "Ollama default endpoint. LM Studio is usually http://localhost:1234/v1. Leave api_key_env empty for local.",
+      "base_url": "http://localhost:1234/v1",
+      "model": "qwen2.5-coder-7b-instruct",
+      "api_key_env": "",
+      "temperature": 0.2,
+      "max_attempts": 3
+    },
+    "gemini": {
+      "_note": "Google AI Studio key, OpenAI-compatible endpoint. Check current free-tier limits and data-use terms.",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "model": "EDIT-ME",
+      "api_key_env": "GEMINI_API_KEY",
+      "temperature": 0.2
+    },
+    "deepseek": {
+      "_note": "DeepSeek API is OpenAI-compatible. Check current pricing/limits and data-use terms.",
+      "base_url": "https://api.deepseek.com/v1",
+      "model": "EDIT-ME",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "temperature": 0.2
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "_note": "Example tasks. Replace with real ones. outputs must be under src/ and end in .luau. depends_on controls order and which existing files are shown as context. studio_steps are for the local model driving the Studio MCP (non-file work).",
+  "tasks": [
+    {
+      "id": "example-shared-config",
+      "title": "Shared constants module",
+      "model": "local",
+      "description": "Expand src/shared/Config.luau with the constants defined in SPEC.md. Export a typed table. No logic.",
+      "outputs": ["src/shared/Config.luau"],
+      "depends_on": []
+    },
+    {
+      "id": "example-server-bootstrap",
+      "title": "Server bootstrap",
+      "model": "local",
+      "description": "Create src/server/Main.server.luau. On start it creates a Folder named Remotes in ReplicatedStorage and logs the game name from Config using print.",
+      "outputs": ["src/server/Main.server.luau"],
+      "depends_on": ["example-shared-config"],
+      "studio_steps": [
+        "Start a playtest, confirm the Output window shows the game name with no errors, then stop the playtest and report the output text."
+      ]
+    }
+  ]
+}
