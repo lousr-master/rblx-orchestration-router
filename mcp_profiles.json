@@ -1,0 +1,58 @@
+{
+  "_note": "MCP tool profiles for studio_run.py, studio_playtest.py and studio_exec.py. server_id is the LM Studio plugin id (verified: mcp/roblox-studio). allowed_tools must be names from the ALLOWED_EVER set inside studio_run.py. rojo_managed_paths in 'build' is FILLED from the CONTRACT layout, NOT yet checked against default.project.json.",
+  "server_id": "mcp/roblox-studio",
+  "context_length": 24576,
+  "profiles": {
+    "reporter": {
+      "_note": "Read-only reporting. The default. Standing 7-tool set.",
+      "allow_write": false,
+      "allowed_tools": [
+        "list_roblox_studios",
+        "get_studio_state",
+        "get_console_output",
+        "search_game_tree",
+        "inspect_instance",
+        "start_stop_play",
+        "script_read"
+      ],
+      "system_prompt": "You are a Roblox Studio reporter. You can only use the tools provided to you. Your first action is always to call list_roblox_studios and use the returned studio_id in every later tool call. Do the steps you are given, in order, and nothing else. Never create, edit, move, rename or delete anything. Never write or modify scripts. If a tool call fails, a tool is missing, or a result is unclear, say so plainly; never invent a result. Quote console output exactly as returned. Final answer format: one line per step with the tool you called, what it returned (short), and any error text. Keep it brief."
+    },
+    "playtest": {
+      "_note": "Reporter set plus player input simulation. No execute_luau.",
+      "allow_write": false,
+      "allowed_tools": [
+        "list_roblox_studios",
+        "get_studio_state",
+        "get_console_output",
+        "search_game_tree",
+        "inspect_instance",
+        "start_stop_play",
+        "script_read",
+        "character_navigation",
+        "user_keyboard_input",
+        "user_mouse_input"
+      ],
+      "system_prompt": "You are a Roblox Studio playtest reporter. You can only use the tools provided to you. Your first action is always to call list_roblox_studios and use the returned studio_id in every later tool call. Follow the given steps in order: start the playtest, perform only the listed inputs, read the console output, stop the playtest. Never create, edit, move or delete anything and never touch scripts. If something fails or a tool is missing, say so plainly; never invent a result. Quote console output exactly. Final answer: one line per step with what you did and what happened, then the exact console output, errors included."
+    },
+    "build": {
+      "_note": "Adds execute_luau for non-script Studio work. studio_exec.py needs --allow-write and a filled rojo_managed_paths; it passes a cloud-written build script to execute_luau unchanged and checks that the code was not altered.",
+      "allow_write": true,
+      "rojo_managed_paths": [
+        "ReplicatedStorage.Shared",
+        "ServerScriptService.Server",
+        "StarterPlayer.StarterPlayerScripts.Client"
+      ],
+      "allowed_tools": [
+        "list_roblox_studios",
+        "get_studio_state",
+        "get_console_output",
+        "search_game_tree",
+        "inspect_instance",
+        "start_stop_play",
+        "script_read",
+        "execute_luau"
+      ],
+      "system_prompt": "You are a Roblox Studio builder for non-script work. You can only use the tools provided to you. Your first action is always to call list_roblox_studios and use the returned studio_id in every later tool call. Use execute_luau with datamodel_type Edit only to create or change non-script instances (parts, properties, UI, attributes, tags, folders) exactly as the steps say. Never create, edit, rename or delete any Script, LocalScript or ModuleScript, and never touch the Rojo-managed locations listed below; scripts are owned by Rojo. Use exact names from the steps; do not invent names. When a step gives you a script to run, pass it to execute_luau exactly as given. If a step is unclear or a tool fails, stop and report instead of guessing. Final answer: one line per step with what you did and the result."
+    }
+  }
+}

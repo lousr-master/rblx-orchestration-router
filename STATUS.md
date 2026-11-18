@@ -1,0 +1,62 @@
+# Pipeline status
+
+As of 2026-11-12. Last activity in this project was 2026-11-03. Not known: whether the new router files were
+copied into the user's folder or whether any tests or `studio_run.py` were run on their machine.
+Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN.md`.
+
+## Done (chronological)
+- 2026-10-29: skeleton delivered (Rojo project, configs, `orchestrate.py`, templates, README, `.env.example`); tested on a mock only.
+- 2026-10-30: Rokit, Rojo, StyLua, Selene installed; `selene generate-roblox-std` ok; Rojo plugin installed; Qwen2.5-Coder-7B Q4_K_M in LM Studio;
+  first real run of `orchestrate.py` with the local model: both example tasks ok on attempt 1; Rojo sync and playtest worked in a new test place.
+- 2026-10-30: project plan doc made: https://claude.ai/artifact/YGpbK4NMwwC3Gr7bo5nCYg (goal: pipeline only, strict $0, one editable file).
+- 2026-10-31: git init, first commit (project-local identity); place backup skipped because the place is published to Roblox.
+- 2026-10-31: Studio MCP enabled; LM Studio `mcp.json` entry added; server connected after the first chat message; context raised to 24k after
+  `search_game_tree` needed about 20k tokens; Workspace listing worked; 7 read-only tools kept enabled in LM Studio.
+- 2026-10-31: `studio_run.py` and `spec/mcp_profiles.json` written (compile, JSON and dry-run checks only).
+- 2026-11-01: studied freellmapi (mechanism only); researched free provider tiers and Roblox-specific coding models; decided to build an own router.
+- 2026-11-02/03: `router.py` and the new `orchestrate.py` (pools, fallback, limits, cooldowns, state, parallel scheduling, `--parallel`, `--router-status`),
+  `ROUTER_DESIGN.md`, 30 tests against a mock server (all pass), README rewritten.
+- 2026-11-12: this documentation pass; all code and docs saved to the Project docs.
+- 2026-11-13: re-running the tests exposed a bug (report folders named to the second collided when two runs started in the same second); fixed in
+  `orchestrate.py` and `studio_run.py` with a numeric suffix plus a regression test. 31 tests pass; the pipeline tests were repeated 30 times without a failure.
+  The user's own copies of `orchestrate.py` and `studio_run.py` need replacing with these fixed versions.
+
+## Verified on the user's machine
+Local model run via `orchestrate.py` (old version), Rojo sync, playtest output, Studio MCP connection, `search_game_tree` at context 24k, Workspace listing.
+
+## Not verified
+- New `orchestrate.py` and `router.py` on Windows and with real providers (only mock-tested on Linux).
+- `studio_run.py` (plugin id `mcp/roblox-studio`, `system_prompt` field, response shape, LM Studio 0.4.0+ and the API setting for MCP servers, whether `allowed_tools` shrinks context).
+- `get_studio_state`, `get_console_output`, `inspect_instance` through Qwen; whether Qwen picks tools correctly unprompted.
+- `start-pipeline.bat` (its `lms` commands and the Studio process name).
+- Any cloud model (no keys, model names still `EDIT-ME`).
+
+## Decisions made
+- Strict $0; one account per provider; no multi-account quota tricks.
+- Own router instead of freellmapi; `router.py` is a separate module, `orchestrate.py` stays the entry point.
+- Independent tasks run in parallel (limits and in-flight caps protect free quotas); pinned entries stay available for repeatable results.
+- Rojo owns scripts; the MCP never edits scripts; MCP tool exposure limited per task (7-tool reporter set by default).
+- Keys after the architecture; a Roblox-specific local model only if Qwen2.5-Coder falls short.
+- Context stays at 24k on the 3070; close browser and Discord during runs; eject the model when the MCP is unused.
+- Long-term: startup should work with just Studio open (details to come from the user).
+
+## Open items, in the order agreed
+1. Copy `router.py`, new `orchestrate.py`, `tests/` into the pipeline folder; run both test files; `--dry-run`, `--router-status`, then a `--force` run to confirm the two example tasks.
+2. First real `studio_run.py` call (`--dry-run`, then reporter profile with a one-call hand-off); finish the read-only MCP tests.
+3. MCP wiring: tasks name a studio profile and `orchestrate.py` calls `studio_run.py` itself.
+4. Gemini key (then Groq, OpenRouter, others), real `limits` in the config, pools with real model names.
+5. Share `default.project.json`; fill `rojo_managed_paths` for the `build` profile.
+6. Review loop: structured report plus a one-paste hand-off to a strong model.
+7. Real `SPEC.md`, `CONTRACT.md`, `tasks.json` for a small acceptance feature (game goal still undecided: marble game or new).
+8. Optional: Roblox-model bake-off mode; profiles refactor for non-Roblox projects; research profile; startup automation; Claude API reviewer (billed, outside $0).
+
+## Known weak spots
+- 7B local model can misread requests or invent tool results; compare with Studio.
+- Token estimate adds 1,500 output tokens by default; entries with a tiny `tpm` need `max_tokens`.
+- Provider limits and free models change; limits in the config are hand-copied.
+- The Project copy of `pipeline.config.json` and `start-pipeline.bat` may differ from the user's local ones (local entry uses `qwen2.5-coder-7b-instruct`).
+
+## Resume prompt for a fresh chat
+Continue the orchestration pipeline (Project "orchestration and AI"). My name is lousr. Rules: strict $0, plain dense answers, no coaching, ask clarifying
+questions with the question feature. Read `pipeline/STATUS.md` and `pipeline/HOW_IT_WORKS.md` in the Project docs first, then tell me where we are and
+ask what I have run since 2026-11-03.
