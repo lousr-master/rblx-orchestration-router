@@ -18,6 +18,7 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
+from collections import Counter
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 MINUTE, DAY = 60, 86400
@@ -86,6 +87,7 @@ class Entry:
         host = urlparse(self.base_url).hostname or ""
         local = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
         self.max_in_flight = int(cfg.get("max_in_flight", 1 if local else 4))
+        self.error_events = []  # [timestamp, label] over last 24h
         self.events = []  # [timestamp, tokens], oldest first
         self.cooldown_until = 0.0
         self.fail_streak = 0
@@ -109,7 +111,8 @@ def http_chat(entry, messages, timeout):
         payload["max_tokens"] = entry.max_tokens
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {entry.api_key()}"})
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {entry.api_key()}",
+                 "User-Agent": "roblox-pipeline/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.load(resp)
@@ -186,6 +189,8 @@ class Router:
         cut = now - DAY
         while e.events and e.events[0][0] <= cut:
             e.events.pop(0)
+        while e.error_events and e.error_events[0][0] <= cut:
+            e.error_events.pop(0)
 
     def _check(self, e, now, est):
         """None if usable, else (reason, seconds until it may be usable | None if never | BUSY)."""
@@ -243,7 +248,7 @@ class Router:
         return prompt + (out_tokens or DEFAULT_OUT_TOKENS)
 
     # ---------- main call ----------
-    def complete(self, target, messages, timeout=900, start_after=None):
+    def complete(self, target, messages, timeout=600, start_after=None):
         keys, pool = self.resolve(target)
         if start_after in keys:
             i = keys.index(start_after)
@@ -328,6 +333,8 @@ class Router:
                 e.fail_streak = 0
             e.last_fail = now
             e.last_error = str(f)[:160]
+            label = "timeout" if "timed out" in str(f).lower() else (f"HTTP {f.status}" if f.status else f.kind)
+            e.error_events.append([now, label])
             if f.kind in ("auth", "notfound"):
                 dur = DAY
             else:
@@ -360,7 +367,9 @@ class Router:
                 self._prune(e, now)
                 data["entries"][k] = {"events": e.events, "cooldown_until": e.cooldown_until,
                                       "fail_streak": e.fail_streak, "last_fail": e.last_fail,
-                                      "last_error": e.last_error}
+                                      "last_error": e.last_error,
+                                      "error_events": e.error_events
+                                        }
             try:
                 self.state_path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.state_path.with_suffix(".tmp")
@@ -381,6 +390,7 @@ class Router:
             e = self.entries.get(k)
             if not e or not isinstance(s, dict):
                 continue
+            e.error_events = [x for x in s.get("error_events", []) if isinstance(x, list) and len(x) == 2]
             e.events = [x for x in s.get("events", []) if isinstance(x, list) and len(x) == 2]
             e.cooldown_until = float(s.get("cooldown_until", 0.0))
             e.fail_streak = int(s.get("fail_streak", 0))
@@ -389,15 +399,18 @@ class Router:
             self._prune(e, now)
 
     # ---------- status ----------
-    def format_status(self):
-        rows = [("entry", "model", "state", "req/min", "req/day", "tok/min", "tok/day", "in-flight")]
+    def format_status(self, active_only=False):
+        rows = [("entry", "model", "state", "req/min", "req/day", "tok/min", "tok/day", "in-flight", "24h-errors")]
         with self.lock:
             now = self.clock()
             for k, e in self.entries.items():
                 self._prune(e, now)
+                is_cool = now < e.cooldown_until
+                if active_only and not (e.events or e.error_events or is_cool or e.in_flight > 0):
+                    continue
                 if e.static_reason:
                     state = "UNUSABLE: " + e.static_reason
-                elif now < e.cooldown_until:
+                elif is_cool:
                     state = f"cooling down {int(e.cooldown_until - now) + 1}s"
                 else:
                     state = "ready"
@@ -407,7 +420,17 @@ class Router:
                     n = len(evs) if axis.startswith("r") else sum(x[1] for x in evs)
                     return f"{n}/{e.limits[axis] if e.limits[axis] is not None else '-'}"
 
+                if e.error_events:
+                    counts = Counter(x[1] for x in e.error_events)
+                    recent = sum(1 for x in e.error_events if x[0] > now - 900)
+                    summary = ", ".join(f"{lbl}x{cnt}" for lbl, cnt in counts.most_common(3))
+                    errs = f"SPIKE: {summary}" if recent >= 2 else summary
+                else:
+                    errs = "-"
+
                 rows.append((k, e.model[:28], state, used("rpm", MINUTE), used("rpd", DAY),
-                             used("tpm", MINUTE), used("tpd", DAY), f"{e.in_flight}/{e.max_in_flight}"))
+                             used("tpm", MINUTE), used("tpd", DAY), f"{e.in_flight}/{e.max_in_flight}", errs))
+        if active_only and len(rows) == 1:
+            return "No active, cooling, or errored entries in the last 24h. Pass --all for full list."
         widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
         return "\n".join("  ".join(str(c).ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows)

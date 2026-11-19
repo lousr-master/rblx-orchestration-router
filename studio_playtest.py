@@ -16,6 +16,8 @@ Exit code 0 with empty output means "no usable result" (orchestrate.py stops the
 A non-zero exit code means the command itself failed; the reason is printed to stderr.
 """
 import argparse
+import re
+import time
 import json
 import os
 import sys
@@ -142,20 +144,19 @@ def console_texts(resp):
 
 
 def new_lines(base_texts, run_texts):
-    """Run text without baseline lines or lines already emitted by an earlier poll."""
-    seen = Counter(line for t in base_texts for line in t.splitlines() if line.strip())
+    """Return only lines appended after base_texts (handles cumulative logs and disjoint chunks)."""
+    prev = [line for t in base_texts for line in t.splitlines() if line.strip()]
     out = []
     for text in run_texts:
-        left = Counter(seen)
-        added = Counter()
-        for line in text.splitlines():
-            if left.get(line, 0) > 0:
-                left[line] -= 1
-                continue
-            out.append(line)
-            if line.strip():
-                added[line] += 1
-        seen.update(added)
+        cur = [line for line in text.splitlines() if line.strip()]
+        overlap = 0
+        for k in range(min(len(prev), len(cur)), 0, -1):
+            if prev[-k:] == cur[:k]:
+                overlap = k
+                break
+        out.extend(cur[overlap:])
+        if cur:
+            prev = cur
     return "\n".join(out)
 
 
@@ -188,6 +189,8 @@ def main():
     ap.add_argument("--context-length", type=int)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--polls", type=int, default=6)
+    ap.add_argument("--direct", action="store_true", help="call Roblox mcp.bat directly without LM Studio")
+    ap.add_argument("--poll-interval", type=float, default=2.0)
     args = ap.parse_args()
 
     load_env()
@@ -197,6 +200,47 @@ def main():
         die(f"Unknown profile '{args.profile}' in {PROFILES_PATH.name}.")
     if prof.get("allow_write"):
         die(f"Profile '{args.profile}' can change the place. A playtest must use a read-only profile.")
+    if args.direct:
+        from mcp_client import McpError, RobloxMcp
+        expected = [t.strip() for t in args.tests.split(",") if t.strip()]
+        try:
+            with RobloxMcp() as mcp:
+                sid = mcp.get_studio_id()
+                _, base_raw = mcp.call("get_console_output", {"studio_id": sid}, timeout=15.0)
+                base_text = "\n".join(flatten_text(base_raw))
+                err_tm, msg_tm = mcp.set_test_mode(sid, True)
+                if err_tm:
+                    die(f"Failed to enable PipelineTestMode: {msg_tm}")
+                is_err, start_msg = mcp.call("start_stop_play", {"studio_id": sid, "is_start": True}, timeout=30.0)
+                if is_err:
+                    die(f"start_stop_play failed: {start_msg}")
+                run_texts = []
+                try:
+                    for _ in range(args.polls):
+                        time.sleep(args.poll_interval)
+                        err, raw = mcp.call("get_console_output", {"studio_id": sid}, timeout=15.0)
+                        if err or not raw:
+                            continue
+                        run_texts.append("\n".join(flatten_text(raw)))
+                        combined = new_lines([base_text], run_texts)
+                        if expected and re.search(r"\bPIPELINE_DONE\b", combined):
+                            if all(re.search(rf"PIPELINE_(?:PASS|FAIL)\s*:\s*{re.escape(n)}\b", combined)
+                                   for n in expected):
+                                break
+                finally:
+                    try:
+                        mcp.call("start_stop_play", {"studio_id": sid, "is_start": False}, timeout=30.0)
+                        time.sleep(0.5)
+                        mcp.set_test_mode(sid, False)
+                    except McpError as stop_err:
+                        print(f"[studio_playtest] warning stopping playtest: {stop_err}", file=sys.stderr)
+        except McpError as e:
+            die(str(e), code=1)
+        if not run_texts:
+            print("[studio_playtest] no console output received after starting playtest.", file=sys.stderr)
+            return 0
+        sys.stdout.write(new_lines([base_text], run_texts) + "\n")
+        return 0
     cfg = read_json(CONFIG_PATH) if CONFIG_PATH.exists() else {}
     model = args.model or cfg.get("models", {}).get("local", {}).get("model", "")
     if not model or model.startswith("EDIT-ME"):

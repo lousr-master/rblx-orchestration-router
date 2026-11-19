@@ -84,6 +84,8 @@ PIPELINE_PASS: <test-name>
 PIPELINE_FAIL: <test-name>: <short reason>
 After every test has finished (also after a failure or an error) print exactly one line:
 PIPELINE_DONE
+Every test script under src/server/tests/ MUST start (after services/requires) with:
+if not game:GetService("Workspace"):GetAttribute("PipelineTestMode") then return end
 Use the test names given in the task. Wrap each test in pcall so one error cannot stop the others,
 never wait without a time limit, and print these markers only from test scripts.
 
@@ -460,6 +462,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
     for attempt in range(1, max_attempts + 1):
         result["attempts"] = attempt
         try:
+            log(f"[{task['id']}] attempt {attempt}/{max_attempts} -> calling {target}...")
             res = router.complete(target, messages, start_after=last_entry if (escalate and attempt > 1) else None)
         except RouterError as e:
             result["errors"] = [f"Router: {e}"]
@@ -468,6 +471,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
         result["served_by"].append(f"{res.entry_key} ({res.model}) on attempt {attempt}")
         result["notes"].extend(f"router: {n}" for n in res.notes)
         reply = res.text
+        log(f"[{task['id']}] attempt {attempt}/{max_attempts} -> calling {target}...")
         (raw_dir / f"{task['id']}.attempt{attempt}.txt").write_text(reply, encoding="utf-8")
         files, summary, problems = parse_response(reply, allowed)
         result["summary"] = summary
@@ -477,17 +481,20 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
                 dest = ROOT / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(body, encoding="utf-8")
+            log(f"[{task['id']}] checking {len(files)} file(s)...")
             errs, notes = run_checks(list(files))
             errors.extend(errs)
             result["notes"] = [n for n in result["notes"] if n.startswith("router:")] + notes
             result["files"] = list(files)
         if not errors and task.get("studio_exec"):
+            log(f"[{task['id']}] running studio_exec...")
             outcome = exec_step(task, cfg, raw_dir, attempt, result)
             if outcome == "stop":
                 return result
             if outcome:
                 errors.append(outcome)
         if not errors and task.get("playtest"):
+            log(f"[{task['id']}] running playtest...")
             outcome = playtest_step(task, cfg, raw_dir, attempt, result)
             if outcome == "stop":
                 return result
@@ -498,6 +505,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
             result["status"] = "ok"
             return result
         format_problem = any(e.startswith(("Missing required file blocks", "File '")) for e in errors)
+        log(f"[{task['id']}] attempt {attempt} failed: {errors[0].splitlines()[0][:100]}")
         messages.append({"role": "assistant", "content": reply})
         messages.append({"role": "user", "content":
                          "Your previous answer failed these checks. Fix them and resend ALL required "
@@ -644,6 +652,7 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--router-status", action="store_true")
+    ap.add_argument("--all", action="store_true", help="with --router-status, show idle entries too")
     args = ap.parse_args()
 
     load_env()
@@ -655,7 +664,7 @@ def main():
         raise SystemExit(f"Config problem: {e}")
 
     if args.router_status:
-        print(router.format_status())
+        print(router.format_status(active_only=not args.all))
         for name, p in router.pools.items():
             print(f"pool {name}: {' -> '.join(p['entries'])} (strategy {p.get('strategy', 'priority')})")
         return

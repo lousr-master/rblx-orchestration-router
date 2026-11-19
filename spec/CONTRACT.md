@@ -1,165 +1,129 @@
 # CONTRACT
 
-Every cross-file interface lives here. Workers may only use what is listed. If this file has
-open-question markers the orchestrator warns you, because workers will guess and the pieces will not fit.
+Every cross-file interface lives here. Workers may only use what is listed.
 
 ## Folder layout (matches default.project.json)
-
-* src/shared/\*.luau          -> ReplicatedStorage.Shared (ModuleScripts)
-* src/server/\*.server.luau   -> ServerScriptService.Server (Scripts)
-* src/server/tests/\*.server.luau -> ServerScriptService.Server.tests (Scripts, test scripts only)
-* src/client/\*.client.luau   -> StarterPlayerScripts.Client (LocalScripts)
-* studio/build/\*.luau        -> NOT synced. Build scripts, sent once to execute\_luau in Edit mode.
+- src/shared/*.luau            -> ReplicatedStorage.Shared (ModuleScripts)
+- src/server/*.server.luau     -> ServerScriptService.Server (Scripts)
+- src/server/tests/*.server.luau -> ServerScriptService.Server.tests (Scripts, test scripts only)
+- src/client/*.client.luau     -> StarterPlayerScripts.Client (LocalScripts)
+- studio/build/*.luau          -> NOT synced. Build scripts, run once in Edit mode.
 
 ## Modules
+| Module | Path | Public API | Used by |
+|---|---|---|---|
+| Config | src/shared/Config.luau | Fields under "Config fields" below. Also `export type Config = {...}`. | every script |
+| WaveMath | src/shared/WaveMath.luau | `enemyCount(wave: number): number`; `enemyHealth(wave: number): number`; `enemySpeed(wave: number): number` | WaveService, tests |
 
-|Module|Path|Public API (name, params, returns)|Used by|
-|-|-|-|-|
-|Config|src/shared/Config.luau|Fields listed under "Config fields" below. No functions.|every script|
-|WaveMath|src/shared/WaveMath.luau|WaveMath.enemyCount(wave: number): number; WaveMath.enemyHealth(wave: number): number; WaveMath.enemySpeed(wave: number): number|WaveService, tests|
-
-### Config fields (exact names, types and values; the module also exports `type Config`)
-
+### Config fields (exact names, types, values)
 Names of instances and tags:
-
-* GAME\_NAME: string = "WaveSurvival"
-* ARENA\_NAME: string = "Arena"                 (Model in Workspace)
-* PLAYER\_SPAWN\_NAME: string = "PlayerSpawn"    (SpawnLocation inside the Arena model)
-* SPAWNS\_FOLDER\_NAME: string = "EnemySpawns"   (Folder inside the Arena model)
-* ENEMY\_SPAWN\_TAG: string = "EnemySpawn"       (tag on every part inside that folder)
-* ENEMY\_TAG: string = "Enemy"                  (tag on every enemy Model)
-* ENEMY\_FOLDER\_NAME: string = "Enemies"        (Folder in Workspace, created by WaveService)
-* WEAPONS\_FOLDER\_NAME: string = "Weapons"      (Folder in ServerStorage)
-* SWORD\_NAME: string = "Sword"                 (Tool inside that folder)
-* HUD\_NAME: string = "WaveHud"                 (ScreenGui in StarterGui)
-* HUD\_WAVE\_LABEL: string = "WaveLabel"
-* HUD\_ENEMIES\_LABEL: string = "EnemiesLabel"
-* HUD\_STATUS\_LABEL: string = "StatusLabel"
-* KILL\_STAT\_NAME: string = "Kills"
+- GAME_NAME: string = "WaveSurvival"
+- ARENA_NAME: string = "Arena"                 (Model in Workspace)
+- PLAYER_SPAWN_NAME: string = "PlayerSpawn"    (SpawnLocation inside Arena)
+- SPAWNS_FOLDER_NAME: string = "EnemySpawns"   (Folder inside Arena)
+- ENEMY_SPAWN_TAG: string = "EnemySpawn"       (tag on each of the 6 spawn parts)
+- ENEMY_TAG: string = "Enemy"                  (tag on every enemy Model)
+- ENEMY_FOLDER_NAME: string = "Enemies"        (Folder in Workspace)
+- WEAPONS_FOLDER_NAME: string = "Weapons"      (Folder in ServerStorage)
+- SWORD_NAME: string = "Sword"                 (Tool inside Weapons)
+- HUD_NAME: string = "WaveHud"                 (ScreenGui in StarterGui)
+- HUD_WAVE_LABEL: string = "WaveLabel"
+- HUD_ENEMIES_LABEL: string = "EnemiesLabel"
+- HUD_STATUS_LABEL: string = "StatusLabel"
+- KILL_STAT_NAME: string = "Kills"
 Workspace attribute names and state values:
-* ATTR\_WAVE: string = "Wave"
-* ATTR\_ENEMIES\_LEFT: string = "EnemiesLeft"
-* ATTR\_STATE: string = "State"
-* STATE\_WAITING: string = "Waiting"
-* STATE\_IN\_WAVE: string = "InWave"
-* STATE\_INTERMISSION: string = "Intermission"
-* STATE\_WON: string = "Won"
-* STATE\_LOST: string = "Lost"
+- ATTR_WAVE: string = "Wave"
+- ATTR_ENEMIES_LEFT: string = "EnemiesLeft"
+- ATTR_STATE: string = "State"
+- STATE_WAITING: string = "Waiting"
+- STATE_IN_WAVE: string = "InWave"
+- STATE_INTERMISSION: string = "Intermission"
+- STATE_WON: string = "Won"
+- STATE_LOST: string = "Lost"
 Numbers:
-* TOTAL\_WAVES: number = 3
-* FIRST\_WAVE\_DELAY: number = 2
-* INTERMISSION\_SECONDS: number = 3
-* RESTART\_SECONDS: number = 4
-* BASE\_ENEMIES: number = 3
-* ENEMIES\_PER\_WAVE: number = 2
-* ENEMY\_BASE\_HEALTH: number = 50
-* ENEMY\_HEALTH\_PER\_WAVE: number = 10
-* ENEMY\_SPEED: number = 10
-* ENEMY\_SPEED\_PER\_WAVE: number = 1
-* ENEMY\_MAX\_SPEED: number = 14
-* ENEMY\_REACH: number = 5
-* ENEMY\_DAMAGE: number = 10
-* ENEMY\_ATTACK\_COOLDOWN: number = 1
-* SWORD\_DAMAGE: number = 25
-* SWORD\_RANGE: number = 8
-* SWORD\_COOLDOWN: number = 0.5
+- TOTAL_WAVES: number = 3
+- FIRST_WAVE_DELAY: number = 2
+- INTERMISSION_SECONDS: number = 3
+- RESTART_SECONDS: number = 4
+- BASE_ENEMIES: number = 3
+- ENEMIES_PER_WAVE: number = 2
+- ENEMY_BASE_HEALTH: number = 50
+- ENEMY_HEALTH_PER_WAVE: number = 10
+- ENEMY_SPEED: number = 10
+- ENEMY_SPEED_PER_WAVE: number = 1
+- ENEMY_MAX_SPEED: number = 14
+- ENEMY_REACH: number = 5
+- ENEMY_DAMAGE: number = 10
+- ENEMY_ATTACK_COOLDOWN: number = 1
+- SWORD_DAMAGE: number = 25
+- SWORD_RANGE: number = 8
+- SWORD_COOLDOWN: number = 0.5
 
 ### WaveMath formulas
+- `enemyCount(wave) = Config.BASE_ENEMIES + (wave - 1) * Config.ENEMIES_PER_WAVE`
+- `enemyHealth(wave) = Config.ENEMY_BASE_HEALTH + (wave - 1) * Config.ENEMY_HEALTH_PER_WAVE`
+- `enemySpeed(wave) = math.min(Config.ENEMY_SPEED + (wave - 1) * Config.ENEMY_SPEED_PER_WAVE, Config.ENEMY_MAX_SPEED)`
+- A wave below 1 is treated as 1.
 
-* enemyCount(wave) = Config.BASE\_ENEMIES + (wave - 1) \* Config.ENEMIES\_PER\_WAVE
-* enemyHealth(wave) = Config.ENEMY\_BASE\_HEALTH + (wave - 1) \* Config.ENEMY\_HEALTH\_PER\_WAVE
-* enemySpeed(wave) = math.min(Config.ENEMY\_SPEED + (wave - 1) \* Config.ENEMY\_SPEED\_PER\_WAVE, Config.ENEMY\_MAX\_SPEED)
-* A wave below 1 is treated as 1.
-
-## Scripts (no public API, nobody requires them)
-
-|Script|Path|What it does|
-|-|-|-|
-|WaveService|src/server/WaveService.server.luau|State machine, enemy spawn and behaviour, player loading, win/lose, restart|
-|CombatService|src/server/CombatService.server.luau|Gives the sword, validates hits, kill counter|
-|WaveHud|src/client/WaveHud.client.luau|Shows the game state on the HUD|
-|WorldTest|src/server/tests/WorldTest.server.luau|Checks that the Studio-built world exists|
-|CoreTest|src/server/tests/CoreTest.server.luau|Checks WaveService|
-|CombatTest|src/server/tests/CombatTest.server.luau|Checks CombatService|
-|FullRunTest|src/server/tests/FullRunTest.server.luau|Plays a full game: win, loss, restart|
-|Build script (not synced): studio/build/WorldBuild.luau, written by task world-build.|||
+## Scripts (no public API)
+| Script | Path | What it does |
+|---|---|---|
+| WaveService | src/server/WaveService.server.luau | State machine, enemy spawn/visuals/healthbars/chase, player loading, win/lose, restart |
+| CombatService | src/server/CombatService.server.luau | Gives sword, validates hits, hit flash/spark feedback, kill counter |
+| CombatFeedback | src/client/CombatFeedback.client.luau | Tweens Sword.Grip on client Tool.Activated for swing feedback |
+| WaveHud | src/client/WaveHud.client.luau | Updates WaveHud labels from Workspace attributes |
+| WorldTest | src/server/tests/WorldTest.server.luau | Checks Studio-built world and non-zero HUD label sizes |
+| CoreTest | src/server/tests/CoreTest.server.luau | Checks WaveService |
+| CombatTest | src/server/tests/CombatTest.server.luau | Checks CombatService |
+| FullRunTest | src/server/tests/FullRunTest.server.luau | Checks win, restart, loss |
+Build script (not synced): studio/build/WorldBuild.luau, written by world-build.
 
 ## Remote events / functions
-
-None. This game must not create any.
+None.
 
 ## World built in Studio (created by studio/build/WorldBuild.luau, exact names)
-
-* Workspace.<ARENA\_NAME>: a Model. Children:
-
-  * "Floor": Part, Anchored, Size (120, 2, 120), Position (0, -1, 0).
-  * "WallNorth", "WallSouth", "WallEast", "WallWest": Parts, Anchored, height 20, around the floor edge, CanCollide true.
-  * <PLAYER\_SPAWN\_NAME>: SpawnLocation, Anchored, Neutral true, position (0, 1.5, 0), AllowTeamChangeOnTouch false, Duration 0.
-  * <SPAWNS\_FOLDER\_NAME>: Folder with exactly 6 Parts named "EnemySpawn1".."EnemySpawn6", Anchored, CanCollide false,
-Transparency 1, Size (4, 1, 4), on a circle of radius 45 around (0, 0.5, 0), each tagged <ENEMY\_SPAWN\_TAG>.
-* ServerStorage.<WEAPONS\_FOLDER\_NAME>.<SWORD\_NAME>: a Tool, CanBeDropped false, RequiresHandle true, with a Part child
-named "Handle" (Size (1, 4, 0.5)). No scripts inside it.
-* StarterGui.<HUD\_NAME>: a ScreenGui, ResetOnSpawn false, with three TextLabels named <HUD\_WAVE\_LABEL>,
-<HUD\_ENEMIES\_LABEL>, <HUD\_STATUS\_LABEL>, stacked at the top centre of the screen, BackgroundTransparency 1,
-TextScaled true, white text with a dark stroke.
-The build script may be run twice: it removes what it created before creating it again.
+- Lighting: `Brightness = 2`, `ClockTime = 14.5`, `Ambient = Color3.fromRGB(90, 95, 110)`.
+- `Workspace.<ARENA_NAME>`: a Model. Children:
+  - `"Floor"`: Part, Anchored, `Size (120, 2, 120)`, `Position (0, -1, 0)`, `Material = Enum.Material.Slate`, `Color = Color3.fromRGB(48, 54, 64)`.
+  - `"CenterRing"`: Part, Anchored, `CanCollide = false`, `Size (14, 0.15, 14)`, `Position (0, 0.05, 0)`, `Shape = Enum.PartType.Cylinder` or thin dark trim pad `Material = Enum.Material.SmoothPlastic`, `Color = Color3.fromRGB(36, 42, 52)`.
+  - `"WallNorth"`, `"WallSouth"` (`Size (124, 18, 2)`, `Position (0, 8, ±61)`), `"WallEast"`, `"WallWest"` (`Size (2, 18, 120)`, `Position (±61, 8, 0)`): Anchored, `CanCollide = true`, `Material = Enum.Material.Concrete`, `Color = Color3.fromRGB(72, 78, 90)`.
+  - 4 Corner Pillars (`"PillarNE"`, `"PillarNW"`, `"PillarSE"`, `"PillarSW"`): Parts, Anchored, `Size (4, 22, 4)` at `(±61, 10, ±61)`, `Material = Enum.Material.SmoothPlastic`, `Color = Color3.fromRGB(40, 44, 52)`, plus glowing `Neon` accent cap on top (`Color3.fromRGB(70, 170, 255)`).
+  - `<PLAYER_SPAWN_NAME>`: `SpawnLocation`, Anchored, `Neutral = true`, `Size (6, 1, 6)`, `Position (0, 0.5, 0)` (flush on floor), `Material = Enum.Material.SmoothPlastic`, `Color = Color3.fromRGB(55, 130, 210)`, `AllowTeamChangeOnTouch = false`, `Duration = 0`.
+  - `<SPAWNS_FOLDER_NAME>`: Folder with 6 Parts named `"EnemySpawn1"`..`"EnemySpawn6"`, Anchored, `CanCollide = false`, `Transparency = 1`, `Size (4, 1, 4)`, on radius 45 around `(0, 0.5, 0)`, each tagged `<ENEMY_SPAWN_TAG>`.
+- `ServerStorage.<WEAPONS_FOLDER_NAME>.<SWORD_NAME>`: Tool, `CanBeDropped = false`, `RequiresHandle = true`, `Grip = CFrame.new(0, -1.2, 0)`. Parts (all `CanCollide = false`, extras `Massless = true` welded to `Handle` via `WeldConstraint`):
+  - `"Handle"`: `Size (0.35, 1.4, 0.35)`, dark wood/leather `Color3.fromRGB(60, 42, 30)`, `Material = Enum.Material.Wood`.
+  - `"Guard"`: `Size (1.3, 0.2, 0.45)`, gold metal `Color3.fromRGB(210, 175, 65)`, `Material = Enum.Material.Metal`, offset `(0, 0.8, 0)` from Handle.
+  - `"Blade"`: `Size (0.22, 3.4, 0.5)`, bright steel `Color3.fromRGB(215, 225, 240)`, `Material = Enum.Material.Metal`, offset `(0, 2.6, 0)` from Handle.
+- `StarterGui.<HUD_NAME>`: ScreenGui, `ResetOnSpawn = false`, containing a styled `"Panel"` Frame (`AnchorPoint = Vector2.new(0.5, 0)`, `Position = UDim2.new(0.5, 0, 0, 12)`, `Size = UDim2.fromOffset(320, 96)`, `BackgroundColor3 = Color3.fromRGB(18, 22, 30)`, `BackgroundTransparency = 0.2`) with `UICorner`, `UIStroke`, `UIPadding`, and `UIListLayout` (Vertical, Center). Inside `"Panel"` (or found recursively via `FindFirstChild(..., true)`), three TextLabels `<HUD_WAVE_LABEL>`, `<HUD_ENEMIES_LABEL>`, `<HUD_STATUS_LABEL>`, each with explicit non-zero `Size = UDim2.new(1, -12, 0, 26)`, `BackgroundTransparency = 1`, `Font = Enum.Font.GothamBold`, `TextScaled = true`, `TextColor3 = Color3.new(1, 1, 1)`, and a dark `UIStroke`.
+- Build script must destroy all existing copies (`while` loop for `Arena`, `Weapons.Sword`, `WaveHud`, and any stray `Workspace.SpawnLocation`) before creating them again.
 
 ## Workspace attributes (written ONLY by WaveService, read by everyone)
-
-* Workspace:GetAttribute(Config.ATTR\_STATE): string, one of the five STATE\_ values. "Waiting" before the first wave.
-* Workspace:GetAttribute(Config.ATTR\_WAVE): number, 0 before the first wave, otherwise the current wave number
-(stays at the last wave during Won; 0 again after the reset).
-* Workspace:GetAttribute(Config.ATTR\_ENEMIES\_LEFT): number, the number of living enemies of the current wave (0 when none).
-WaveService sets all three attributes once when it starts (Waiting, 0, 0).
-CombatService writes no Workspace attributes.
+- `ATTR_STATE`, `ATTR_WAVE`, `ATTR_ENEMIES_LEFT` initialized to `"Waiting"`, `0`, `0`.
+- `PipelineTestMode`: set ONLY by the test runner in Edit mode before playtests (never written by game scripts).
 
 ## Enemies (created by WaveService only)
+- Model named `"Enemy"` in `Workspace.<ENEMY_FOLDER_NAME>`, tagged `<ENEMY_TAG>`:
+  - `"HumanoidRootPart"` (`Size (2.2, 2.4, 1.4)`, `PrimaryPart`, `Color3.fromRGB(155, 40, 40)`, `SmoothPlastic`, `CanCollide = true`, spawned at `spawnPart.Position + Vector3.new(offsetIndex * 3, 1.8, 0)`).
+  - `"Head"` (`Size (1.5, 1.3, 1.3)`, `Color3.fromRGB(205, 65, 65)`, `SmoothPlastic`, welded on top), plus two small glowing `Neon` eye parts (`Color3.fromRGB(255, 220, 90)`) and left/right arm parts welded with `CanCollide = false`.
+  - `Humanoid` (`RequiresNeck = false`, `MaxHealth = Health = WaveMath.enemyHealth(wave)`, `WalkSpeed = WaveMath.enemySpeed(wave)`, `HipHeight = 0.6`).
+  - `BillboardGui` on `Head` (`Size = UDim2.fromOffset(76, 10)`, `StudsOffset = Vector3.new(0, 1.5, 0)`, `AlwaysOnTop = true`) with background Frame and health fill Frame updated by `Humanoid.HealthChanged`.
+- Dead enemies (`Health <= 0`) stay up to 1s (fading/non-colliding) then destroy. WaveService tracks deaths via `Humanoid.Died` only for enemies it created.
 
-* A Model named "Enemy" in Workspace.<ENEMY\_FOLDER\_NAME>, tag <ENEMY\_TAG>, with: "HumanoidRootPart" (Part, Size (2, 2, 1),
-set as PrimaryPart), "Head" (Part, Size (2, 1, 1), welded on top of the root part) and a Humanoid
-(MaxHealth = Health = WaveMath.enemyHealth(wave), WalkSpeed = WaveMath.enemySpeed(wave), HipHeight 2).
-* An enemy is dead when its Humanoid.Health is 0. Dead enemy models are destroyed 1 second later.
-* Anybody (CombatService, tests) may damage an enemy with Humanoid:TakeDamage. WaveService counts deaths itself
-(Humanoid.Died), only for the enemies it created. A Model tagged <ENEMY\_TAG> that WaveService did not create
-(for example a test dummy) is ignored by WaveService and may be damaged by CombatService.
+## Score & Sword
+- CombatService creates `leaderstats` + `Kills` IntValue per player, clones Sword into `Backpack` on every `CharacterAdded`, validates hits on `Tool.Activated` (`SWORD_RANGE`, `dot > 0`), flashes hit enemy parts bright red/white briefly + spawns a quick non-colliding `Neon` hit spark, and increments `Kills`.
+- CombatFeedback (`src/client/CombatFeedback.client.luau`) tweens `Sword.Grip` on client `Tool.Activated` for clear swing feedback.
 
-## Score
-
-* CombatService creates, for every player, a Folder "leaderstats" with an IntValue named Config.KILL\_STAT\_NAME
-(also for players already in the game when it starts). Only CombatService changes it.
-
-## Sword
-
-* CombatService clones ServerStorage.<WEAPONS\_FOLDER\_NAME>.<SWORD\_NAME> into the Backpack of every player each time
-the player's character spawns (and removes older copies first, so a player has at most one).
-* On Tool.Activated (server side) CombatService applies the hit rules from SPEC.md. Distance is measured from the
-character's HumanoidRootPart to the enemy's HumanoidRootPart. "In front" means the dot product of the
-character's LookVector and the direction to the enemy (flat, y ignored) is greater than 0.
-
-## Playtest markers (written by the test scripts, read by the pipeline)
-
-Exact print lines, one per line, no other text on the line:
-
-* PIPELINE\_PASS: <test-name>
-* PIPELINE\_FAIL: <test-name>: <short reason>   (instead of the PASS line for that test)
-* PIPELINE\_DONE   (each test script prints exactly one, after all of ITS tests finished, also after a failure)
-Several test scripts run in the same playtest, so each test script handles only the test names given in its task.
-Test scripts never wait without a time limit. Before printing PIPELINE\_DONE, every test script sets the Workspace
-attribute "TestDone\_<ScriptName>" (ScriptName = the file name without ".server.luau") to true.
-Rules that keep test scripts from disturbing each other:
-* WaveService loads the first player's character first, then if ServerScriptService.Server.tests:FindFirstChild("CombatTest") exists, waits (at most 15 seconds) until Workspace:GetAttribute("TestDone\_CombatTest") is true before starting the FIRST\_WAVE\_DELAY countdown.
-* Only FullRunTest may kill the player, change WaveService state or remove enemies that WaveService created.
-* FullRunTest first waits (at most 60 seconds in total) until the attributes TestDone\_WorldTest, TestDone\_CoreTest
-and TestDone\_CombatTest are true, for each of those test scripts that exists in ServerScriptService.Server.tests.
-* Other tests may create their own dummy objects, and must destroy them before they finish.
-Test names per script:
-* WorldTest: world-has-arena, world-has-spawns, world-has-sword, world-has-hud
-* CoreTest: wave-starts, enemy-count-matches, kill-updates-count, enemy-chases-player
-* CombatTest: sword-given-on-spawn, sword-damages-enemy-in-range, sword-ignores-enemy-out-of-range, kill-adds-score
-* FullRunTest: game-reaches-won, game-reaches-lost, game-restarts
+## Playtest markers (written by test scripts, read by pipeline)
+- Every test script starts with: `if not Workspace:GetAttribute("PipelineTestMode") then return end`
+- Exact print lines: `PIPELINE_PASS: <name>`, `PIPELINE_FAIL: <name>: <reason>`, one `PIPELINE_DONE` per script after setting `Workspace:SetAttribute("TestDone_<ScriptName>", true)`.
+- WaveService loads the first player's character first, then if `ServerScriptService.Server.tests:FindFirstChild("CombatTest")` exists AND `Workspace:GetAttribute("PipelineTestMode") == true`, waits up to 15s for `TestDone_CombatTest` before starting `FIRST_WAVE_DELAY`.
+- Only `FullRunTest` may kill players or WaveService enemies. `FullRunTest` waits up to 60s for `TestDone_WorldTest`, `TestDone_CoreTest`, `TestDone_CombatTest`.
+- Test names:
+  - `WorldTest`: `world-has-arena`, `world-has-spawns`, `world-has-sword`, `world-has-hud`
+  - `CoreTest`: `wave-starts`, `enemy-count-matches`, `kill-updates-count`, `enemy-chases-player`
+  - `CombatTest`: `sword-given-on-spawn`, `sword-damages-enemy-in-range`, `sword-ignores-enemy-out-of-range`, `kill-adds-score`
+  - `FullRunTest`: `game-reaches-won`, `game-reaches-restarts`? -> keep exact names: `game-reaches-won`, `game-restarts`, `game-reaches-lost`
 
 ## Naming and style
-
-* PascalCase modules and services, camelCase locals and functions, UPPER\_SNAKE constants.
-* No globals. No wait()/spawn()/delay(). Services via game:GetService.
-
+- PascalCase modules/services, camelCase locals/functions, UPPER_SNAKE constants.
+- No globals. No `wait()`/`spawn()`/`delay()`. Services via `game:GetService`.

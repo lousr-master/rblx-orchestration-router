@@ -15,7 +15,8 @@
       "--tests",
       "{tests}",
       "--polls",
-      "12"
+      "80",
+      "--direct"
     ],
     "timeout": 900
   },
@@ -26,31 +27,36 @@
         "g4-hydrogen",
         "g38-flash",
         "g36-flash",
-        "openrouter",
+        "nv-mistral-large4",
+        "nv-nemotron-ultra",
+        "nv-glm53",
         "g3-flash",
-        "g25-flash",
+        "groq-gpt-oss-120b",
+        "groq-qwen38",
         "g35-lite",
         "g31-lite",
-        "g25-lite",
+        "openrouter",
         "gemma31",
         "gemma26"
       ],
       "strategy": "priority",
-      "escalate_on_check_fail": false,
+      "escalate_on_check_fail": true,
       "max_attempts": 3
     },
     "coder-light": {
-      "_note": "For simple tasks (constants, small modules, config). Keeps the 20-per-day entries free for hard tasks. OpenRouter is last because its 50 per day are shared with coder-strong.",
+      "_note": "For simple tasks. OpenRouter is last because its 50/day cap is shared.",
       "entries": [
         "g35-lite",
         "g31-lite",
+        "nv-nemotron-lightning",
+        "groq-qwen38",
+        "groq-gpt-oss-20b",
         "gemma31",
         "gemma26",
-        "g25-lite",
         "openrouter"
       ],
       "strategy": "priority",
-      "escalate_on_check_fail": false,
+      "escalate_on_check_fail": true,
       "max_attempts": 3
     }
   },
@@ -66,7 +72,7 @@
     "openrouter": {
       "_note": "OpenRouter free model only (id ends in :free). 20 req/min, 50 req/day.",
       "base_url": "https://openrouter.ai/api/v1",
-      "model": "cohere/north-mini-code:free",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
       "api_key_env": "OPENROUTER_API_KEY",
       "temperature": 0.2,
       "max_attempts": 2,
@@ -209,6 +215,62 @@
       "model": "EDIT-ME",
       "api_key_env": "DEEPSEEK_API_KEY",
       "temperature": 0.2
+    },
+"groq-gpt-oss-120b": {
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "openai/gpt-oss-120b",
+      "api_key_env": "GROQ_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000 },
+      "max_in_flight": 1
+    },
+    "groq-qwen38": {
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "qwen/qwen3.8-27b",
+      "api_key_env": "GROQ_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000 },
+      "max_in_flight": 1
+    },
+    "groq-gpt-oss-20b": {
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "openai/gpt-oss-20b",
+      "api_key_env": "GROQ_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000 },
+      "max_in_flight": 1
+    },
+    "nv-mistral-large4": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "mistralai/mistral-large-4-1t-a52b",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 35 },
+      "max_in_flight": 2
+    },
+    "nv-nemotron-ultra": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 35 },
+      "max_in_flight": 2
+    },
+    "nv-glm53": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "z-ai/glm-5.3-flash",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 35 },
+      "max_in_flight": 2
+    },
+    "nv-nemotron-lightning": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.2,
+      "limits": { "rpm": 35 },
+      "max_in_flight": 2
     }
   },
   "studio_exec": {
@@ -219,7 +281,8 @@
       "{task_id}",
       "--script",
       "{script}",
-      "--allow-write"
+      "--allow-write",
+      "--direct"
     ],
     "timeout": 600
   }

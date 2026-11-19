@@ -93,6 +93,7 @@ def main():
     ap.add_argument("--context-length", type=int)
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--tries", type=int, default=2, help="times to ask the model again when it changed the code")
+    ap.add_argument("--direct", action="store_true", help="call Roblox mcp.bat directly without LM Studio")
     args = ap.parse_args()
 
     sp.load_env()
@@ -116,6 +117,24 @@ def main():
     if not script_path.exists():
         sp.die(f"Script not found: {args.script}")
     script_text = script_path.read_text(encoding="utf-8")
+    
+    if args.direct:
+        from mcp_client import McpError, RobloxMcp
+        try:
+            with RobloxMcp(allow_write=True) as mcp:
+                sid = mcp.get_studio_id()
+                is_err, text = mcp.call(
+                    "execute_luau",
+                    {"studio_id": sid, "datamodel_type": "Edit", "code": script_text},
+                    timeout=args.timeout,
+                )
+        except McpError as e:
+            sp.die(str(e), code=1)
+        if is_err or (ERROR_RE.search(text) and "BUILD_OK" not in text):
+            print(text[-3000:])
+            return 2
+        print(text or "BUILD_OK")
+        return 0
 
     cfg = sp.read_json(sp.CONFIG_PATH) if sp.CONFIG_PATH.exists() else {}
     model = args.model or cfg.get("models", {}).get("local", {}).get("model", "")

@@ -37,7 +37,11 @@
     "build": {
       "_note": "Adds execute_luau for non-script Studio work (parts, properties, UI, attributes, tags). Refused by studio_run.py until rojo_managed_paths is filled in from default.project.json, until you pass --allow-write, and (unless --skip-git-check) until src/ has no uncommitted changes.",
       "allow_write": true,
-      "rojo_managed_paths": ["TODO: fill from default.project.json"],
+      "rojo_managed_paths": [
+     "ReplicatedStorage.Shared",
+     "ServerScriptService.Server",
+     "StarterPlayer.StarterPlayerScripts.Client"
+   ],
       "allowed_tools": [
         "list_roblox_studios",
         "get_studio_state",
