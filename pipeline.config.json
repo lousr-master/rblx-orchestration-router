@@ -1,5 +1,5 @@
 {
-  "_note": "Keys go in .env, never here. Free tiers only. The pool 'coder-strong' is ordered by PROVISIONAL quality rank; reorder its 'entries' list after real results. Limits come from the AI Studio rate-limit page (2026-11-15).",
+  "_note": "Keys go in .env, never here. Free tiers only.",
   "default_model": "coder-strong",
   "max_attempts": 3,
   "router": {
@@ -7,7 +7,7 @@
     "max_wait_s": 300
   },
   "playtest": {
-    "_note": "orchestrate.py runs this after a task with a playtest key passes the file checks. studio_playtest.py asks the local model (LM Studio + Studio MCP) to run one playtest and prints the console text from Studio's tool result.",
+    "_note": "orchestrate.py runs this after a task with a playtest key passes the file checks.",
     "command": [
       "python",
       "studio_playtest.py",
@@ -22,33 +22,35 @@
   },
   "pools": {
     "coder-strong": {
-      "_note": "Order = priority. A rate-limited or cooling-down entry is skipped and the next entry is used.",
+      "_note": "NIM heavy coding/reasoning models first (40 RPM, 1M/262K ctx) to preserve Gemini 20 RPD for escalation and supervisor.",
       "entries": [
+        "nv-nemotron-ultra",
+        "nv-minimax-m31",
+        "nv-mistral-large4",
+        "nv-nemotron-super",
         "g4-hydrogen",
         "g38-flash",
         "g36-flash",
-        "nv-mistral-large4",
-        "nv-nemotron-ultra",
-        "nv-glm53",
         "g3-flash",
+        "nv-gemma4-31b",
         "groq-gpt-oss-120b",
         "groq-qwen38",
-        "g35-lite",
-        "g31-lite",
         "openrouter",
-        "gemma31",
-        "gemma26"
+        "g35-lite",
+        "g31-lite"
       ],
       "strategy": "priority",
       "escalate_on_check_fail": true,
       "max_attempts": 3
     },
     "coder-light": {
-      "_note": "For simple tasks. OpenRouter is last because its 50/day cap is shared.",
+      "_note": "Fast/high-quota models for simple tasks.",
       "entries": [
+        "nv-nemotron-lightning",
+        "nv-laguna-xs",
         "g35-lite",
         "g31-lite",
-        "nv-nemotron-lightning",
+        "nv-gemma4-31b",
         "groq-qwen38",
         "groq-gpt-oss-20b",
         "gemma31",
@@ -58,11 +60,29 @@
       "strategy": "priority",
       "escalate_on_check_fail": true,
       "max_attempts": 3
+    },
+    "supervisor": {
+      "_note": "Clean escalation pass after worker retries exhaust, --review, and --fix-review.",
+      "entries": [
+        "g4-hydrogen",
+        "g38-flash",
+        "nv-nemotron-ultra",
+        "nv-minimax-m31",
+        "nv-mistral-large4",
+        "g36-flash",
+        "g3-flash",
+        "nv-nemotron-super",
+        "openrouter",
+        "groq-gpt-oss-120b"
+      ],
+      "strategy": "priority",
+      "escalate_on_check_fail": true,
+      "max_attempts": 1
     }
   },
   "models": {
     "local": {
-      "_note": "LM Studio. The local model only does Studio-side work (playtest, reports); it never writes code. Set 'model' to the identifier shown in LM Studio's Developer tab (Bonsai 27B). The token is LM_API_TOKEN in .env.",
+      "_note": "LM Studio (optional). Studio exec/playtest use --direct.",
       "base_url": "http://localhost:1234/v1",
       "model": "prism-ml/bonsai-27b",
       "api_key_env": "LM_API_TOKEN",
@@ -82,7 +102,6 @@
       }
     },
     "g4-hydrogen": {
-      "_note": "Google AI Studio key, OpenAI-compatible endpoint. Google recommends temperature 1.0 for Gemini 3 models; assumed to apply to 4 as well.",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "model": "gemini-4-hydrogen",
       "api_key_env": "GEMINI_API_KEY",
@@ -122,24 +141,10 @@
       "max_tokens": 60000
     },
     "g3-flash": {
-      "_note": "The rate-limit page says 'Gemini 3 Flash'; the model list only has gemini-3-flash-preview. Assumed to be the same model.",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "model": "gemini-3-flash-preview",
       "api_key_env": "GEMINI_API_KEY",
       "temperature": 1.0,
-      "limits": {
-        "rpm": 5,
-        "tpm": 250000,
-        "rpd": 20
-      },
-      "max_in_flight": 2,
-      "max_tokens": 60000
-    },
-    "g25-flash": {
-      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-      "model": "gemini-2.5-flash",
-      "api_key_env": "GEMINI_API_KEY",
-      "temperature": 0.2,
       "limits": {
         "rpm": 5,
         "tpm": 250000,
@@ -172,20 +177,7 @@
       },
       "max_in_flight": 4
     },
-    "g25-lite": {
-      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-      "model": "gemini-2.5-flash-lite",
-      "api_key_env": "GEMINI_API_KEY",
-      "temperature": 0.2,
-      "limits": {
-        "rpm": 10,
-        "tpm": 250000,
-        "rpd": 20
-      },
-      "max_in_flight": 2
-    },
     "gemma31": {
-      "_note": "Only 16K tokens per minute: the router skips this entry for any request larger than that. Not yet tested against the OpenAI-compatible endpoint (system message support unknown).",
       "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
       "model": "gemma-4-31b-it",
       "api_key_env": "GEMINI_API_KEY",
@@ -210,18 +202,23 @@
       "max_in_flight": 2
     },
     "deepseek": {
-      "_note": "Unused. Trial credits only; stop when they run out.",
+      "_note": "Unused.",
       "base_url": "https://api.deepseek.com/v1",
       "model": "EDIT-ME",
       "api_key_env": "DEEPSEEK_API_KEY",
       "temperature": 0.2
     },
-"groq-gpt-oss-120b": {
+    "groq-gpt-oss-120b": {
       "base_url": "https://api.groq.com/openai/v1",
       "model": "openai/gpt-oss-120b",
       "api_key_env": "GROQ_API_KEY",
       "temperature": 0.2,
-      "limits": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000 },
+      "limits": {
+        "rpm": 30,
+        "rpd": 1000,
+        "tpm": 8000,
+        "tpd": 200000
+      },
       "max_in_flight": 1
     },
     "groq-qwen38": {
@@ -229,7 +226,12 @@
       "model": "qwen/qwen3.8-27b",
       "api_key_env": "GROQ_API_KEY",
       "temperature": 0.2,
-      "limits": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000 },
+      "limits": {
+        "rpm": 30,
+        "rpd": 1000,
+        "tpm": 8000,
+        "tpd": 200000
+      },
       "max_in_flight": 1
     },
     "groq-gpt-oss-20b": {
@@ -237,31 +239,78 @@
       "model": "openai/gpt-oss-20b",
       "api_key_env": "GROQ_API_KEY",
       "temperature": 0.2,
-      "limits": { "rpm": 30, "rpd": 1000, "tpm": 8000, "tpd": 200000 },
+      "limits": {
+        "rpm": 30,
+        "rpd": 1000,
+        "tpm": 8000,
+        "tpd": 200000
+      },
       "max_in_flight": 1
+    },
+    "nv-nemotron-ultra": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.6,
+      "max_tokens": 32768,
+      "limits": {
+        "rpm": 35
+      },
+      "max_in_flight": 2
+    },
+    "nv-minimax-m31": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "minimaxai/minimax-m3.1-flash",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.3,
+      "max_tokens": 32768,
+      "limits": {
+        "rpm": 35
+      },
+      "max_in_flight": 2
     },
     "nv-mistral-large4": {
       "base_url": "https://integrate.api.nvidia.com/v1",
       "model": "mistralai/mistral-large-4-1t-a52b",
       "api_key_env": "NVIDIA_API_KEY",
       "temperature": 0.2,
-      "limits": { "rpm": 35 },
+      "max_tokens": 32768,
+      "limits": {
+        "rpm": 35
+      },
       "max_in_flight": 2
     },
-    "nv-nemotron-ultra": {
+    "nv-nemotron-super": {
       "base_url": "https://integrate.api.nvidia.com/v1",
-      "model": "nvidia/nemotron-3-ultra-550b-a55b",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
       "api_key_env": "NVIDIA_API_KEY",
-      "temperature": 0.2,
-      "limits": { "rpm": 35 },
+      "temperature": 0.6,
+      "max_tokens": 16384,
+      "limits": {
+        "rpm": 35
+      },
       "max_in_flight": 2
     },
-    "nv-glm53": {
+    "nv-gemma4-31b": {
       "base_url": "https://integrate.api.nvidia.com/v1",
-      "model": "z-ai/glm-5.3-flash",
+      "model": "google/gemma-4-31b-it",
       "api_key_env": "NVIDIA_API_KEY",
       "temperature": 0.2,
-      "limits": { "rpm": 35 },
+      "max_tokens": 16384,
+      "limits": {
+        "rpm": 35
+      },
+      "max_in_flight": 2
+    },
+    "nv-laguna-xs": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "poolside/laguna-xs-2.1",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.2,
+      "max_tokens": 8192,
+      "limits": {
+        "rpm": 35
+      },
       "max_in_flight": 2
     },
     "nv-nemotron-lightning": {
@@ -269,12 +318,15 @@
       "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
       "api_key_env": "NVIDIA_API_KEY",
       "temperature": 0.2,
-      "limits": { "rpm": 35 },
+      "max_tokens": 16384,
+      "limits": {
+        "rpm": 35
+      },
       "max_in_flight": 2
     }
   },
   "studio_exec": {
-    "_note": "Runs a build script in Studio Edit mode through the local model. Changes the open place.",
+    "_note": "Runs a build script in Studio Edit mode. Changes the open place.",
     "command": [
       "python",
       "studio_exec.py",

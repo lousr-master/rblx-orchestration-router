@@ -8,58 +8,56 @@ local player = Players.LocalPlayer
 local gripNormal = CFrame.new(0, -1.2, 0)
 local gripSlash = CFrame.new(0, -1.2, 0) * CFrame.Angles(math.rad(-60), 0, 0)
 
+local boundTools = setmetatable({}, { __mode = "k" }) :: { [Tool]: boolean }
+
 local function setupSword(tool: Tool)
-	local connection
-	connection = tool.Activated:Connect(function()
-		if not tool.Parent or not tool.Parent:IsA("Model") then
+	if boundTools[tool] then
+		return
+	end
+	boundTools[tool] = true
+
+	local isSwinging = false
+	tool.Activated:Connect(function()
+		if isSwinging or not tool.Parent or not tool.Parent:IsA("Model") then
 			return
 		end
+		isSwinging = true
 
-		local info = TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-		local tweenOut = TweenService:Create(tool, info, { Grip = gripSlash })
-
-		local infoBack = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		local tweenIn = TweenService:Create(tool, infoBack, { Grip = gripNormal })
+		local tweenOut = TweenService:Create(
+			tool,
+			TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Grip = gripSlash }
+		)
+		local tweenIn = TweenService:Create(
+			tool,
+			TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Grip = gripNormal }
+		)
 
 		tweenOut:Play()
-		tweenOut.Completed:Connect(function()
+		tweenOut.Completed:Once(function()
 			tweenIn:Play()
+			tweenIn.Completed:Once(function()
+				isSwinging = false
+			end)
 		end)
-	end)
-
-	tool.Destroying:Connect(function()
-		if connection then
-			connection:Disconnect()
-		end
 	end)
 end
 
-player.CharacterAdded:Connect(function(char)
+local function onCharacterAdded(char: Model)
 	char.ChildAdded:Connect(function(child)
 		if child:IsA("Tool") and child.Name == Config.SWORD_NAME then
 			setupSword(child)
 		end
 	end)
-end)
-
--- Check current character
-if player.Character then
-	for _, child in ipairs(player.Character:GetChildren()) do
+	for _, child in ipairs(char:GetChildren()) do
 		if child:IsA("Tool") and child.Name == Config.SWORD_NAME then
 			setupSword(child)
 		end
 	end
 end
 
--- Check backpack
-player.Backpack.ChildAdded:Connect(function(child)
-	if child:IsA("Tool") and child.Name == Config.SWORD_NAME then
-		setupSword(child)
-	end
-end)
-
-for _, child in ipairs(player.Backpack:GetChildren()) do
-	if child:IsA("Tool") and child.Name == Config.SWORD_NAME then
-		setupSword(child)
-	end
+player.CharacterAdded:Connect(onCharacterAdded)
+if player.Character then
+	onCharacterAdded(player.Character)
 end

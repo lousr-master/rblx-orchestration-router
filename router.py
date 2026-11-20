@@ -14,11 +14,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
-from collections import Counter
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 MINUTE, DAY = 60, 86400
@@ -49,12 +49,13 @@ class HttpFailure(Exception):
 
 
 class Result:
-    def __init__(self, text, entry_key, model, tokens, notes):
+    def __init__(self, text, entry_key, model, tokens, notes, latency_s=0.0):
         self.text = text
         self.entry_key = entry_key
         self.model = model
         self.tokens = tokens
         self.notes = notes
+        self.latency_s = latency_s
 
 
 def parse_retry_after(value):
@@ -136,11 +137,17 @@ def http_chat(entry, messages, timeout):
     except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, HTTPException, OSError) as e:
         raise HttpFailure("network", f"{type(e).__name__}: {e}")
     try:
-        text = body["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError):
+        choice = body["choices"][0]
+        msg = choice["message"]
+        text = msg.get("content") or ""
+        finish_reason = choice.get("finish_reason")
+        reasoning = msg.get("reasoning_content") or ""
+    except (KeyError, IndexError, TypeError, AttributeError):
         raise HttpFailure("server", "unexpected reply shape")
     text = THINK_RE.sub("", text).strip()
     if not text:
+        if finish_reason == "length" or reasoning:
+            raise HttpFailure("server", f"truncated during reasoning (finish_reason={finish_reason}; raise max_tokens)")
         raise HttpFailure("server", "empty reply")
     usage = body.get("usage") or {}
     tokens = usage.get("total_tokens") or ((usage.get("prompt_tokens") or 0) + (usage.get("completion_tokens") or 0)) or None
@@ -148,10 +155,11 @@ def http_chat(entry, messages, timeout):
 
 
 class Router:
-    def __init__(self, cfg, state_path=None, clock=time.time, sleep=time.sleep, log=None):
+    def __init__(self, cfg, state_path=None, clock=time.time, sleep=time.sleep, log=None, on_failure=None):
         self.clock = clock
         self.sleep = sleep
         self.log = log or (lambda m: None)
+        self.on_failure = on_failure
         self.lock = threading.RLock()
         rcfg = cfg.get("router", {})
         self.max_wait_s = rcfg.get("max_wait_s", 120)
@@ -172,7 +180,6 @@ class Router:
         self.state_path = Path(state_path) if state_path else None
         self._load()
 
-    # ---------- resolving ----------
     def resolve(self, name):
         """Return (ordered entry keys, pool config or None). None means pinned to one entry."""
         if name in self.pools:
@@ -184,7 +191,6 @@ class Router:
     def entry_cfg(self, key):
         return self.entries[key].cfg
 
-    # ---------- limit checks (call with lock held) ----------
     def _prune(self, e, now):
         cut = now - DAY
         while e.events and e.events[0][0] <= cut:
@@ -247,7 +253,6 @@ class Router:
         prompt = sum(len(m.get("content", "")) for m in messages) // 4 + 8 * len(messages)
         return prompt + (out_tokens or DEFAULT_OUT_TOKENS)
 
-    # ---------- main call ----------
     def complete(self, target, messages, timeout=600, start_after=None):
         keys, pool = self.resolve(target)
         if start_after in keys:
@@ -291,6 +296,7 @@ class Router:
                 waited += w
                 continue
             e, ev = ticket
+            t0 = self.clock()
             try:
                 text, tokens = http_chat(e, messages, timeout)
             except HttpFailure as f:
@@ -303,8 +309,9 @@ class Router:
                 with self.lock:
                     e.in_flight = max(0, e.in_flight - 1)
                 raise
+            latency_s = max(0.0, self.clock() - t0)
             self._on_success(e, ev, tokens)
-            return Result(text, e.key, e.model, tokens, notes)
+            return Result(text, e.key, e.model, tokens, notes, latency_s=latency_s)
 
     def _explain(self, target, keys, reasons, notes):
         lines = [f"No usable model for '{target}':"]
@@ -315,8 +322,8 @@ class Router:
             lines.append("Failures during this request: " + "; ".join(notes))
         return "\n".join(lines)
 
-    # ---------- outcomes ----------
     def _on_failure(self, e, ev, f):
+        label = "timeout" if "timed out" in str(f).lower() else (f"HTTP {f.status}" if f.status else f.kind)
         with self.lock:
             now = self.clock()
             e.in_flight = max(0, e.in_flight - 1)
@@ -327,25 +334,30 @@ class Router:
                 ev[1] = 0
             if f.kind == "request":
                 e.last_error = str(f)[:160]
+                self.log(f"[router] {e.key}: skipped for this request ({str(f)[:120]})")
                 self._save()
-                return
-            if now - e.last_fail > STREAK_RESET_S:
-                e.fail_streak = 0
-            e.last_fail = now
-            e.last_error = str(f)[:160]
-            label = "timeout" if "timed out" in str(f).lower() else (f"HTTP {f.status}" if f.status else f.kind)
-            e.error_events.append([now, label])
-            if f.kind in ("auth", "notfound"):
-                dur = DAY
             else:
-                ladder = LADDER_RATE if f.kind == "rate" else LADDER_SERVER
-                dur = ladder[min(e.fail_streak, len(ladder) - 1)]
-                if f.kind == "rate" and f.retry_after is not None:
-                    dur = min(max(f.retry_after, 1.0), DAY)
-            e.fail_streak += 1
-            e.cooldown_until = now + dur
-            self.log(f"[router] {e.key}: {f} -> unavailable for {int(dur)}s")
-            self._save()
+                if now - e.last_fail > STREAK_RESET_S:
+                    e.fail_streak = 0
+                e.last_fail = now
+                e.last_error = str(f)[:160]
+                e.error_events.append([now, label])
+                if f.kind in ("auth", "notfound"):
+                    dur = DAY
+                else:
+                    ladder = LADDER_RATE if f.kind == "rate" else LADDER_SERVER
+                    dur = ladder[min(e.fail_streak, len(ladder) - 1)]
+                    if f.kind == "rate" and f.retry_after is not None:
+                        dur = min(max(f.retry_after, 1.0), DAY)
+                e.fail_streak += 1
+                e.cooldown_until = now + dur
+                self.log(f"[router] {e.key}: {f} -> unavailable for {int(dur)}s")
+                self._save()
+        if self.on_failure:
+            try:
+                self.on_failure(e.key, e.model, label)
+            except Exception:
+                pass
 
     def _on_success(self, e, ev, tokens):
         with self.lock:
@@ -356,7 +368,6 @@ class Router:
             e.last_error = ""
             self._save()
 
-    # ---------- persistence ----------
     def _save(self):
         if not self.state_path:
             return
@@ -368,8 +379,7 @@ class Router:
                 data["entries"][k] = {"events": e.events, "cooldown_until": e.cooldown_until,
                                       "fail_streak": e.fail_streak, "last_fail": e.last_fail,
                                       "last_error": e.last_error,
-                                      "error_events": e.error_events
-                                        }
+                                      "error_events": e.error_events}
             try:
                 self.state_path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.state_path.with_suffix(".tmp")
@@ -398,7 +408,6 @@ class Router:
             e.last_error = str(s.get("last_error", ""))
             self._prune(e, now)
 
-    # ---------- status ----------
     def format_status(self, active_only=False):
         rows = [("entry", "model", "state", "req/min", "req/day", "tok/min", "tok/day", "in-flight", "24h-errors")]
         with self.lock:

@@ -9,21 +9,11 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
+local hudGui: Instance? = playerGui:FindFirstChild(Config.HUD_NAME)
+	or playerGui:WaitForChild(Config.HUD_NAME, 15)
 
 local function updateHud()
-	local hudGui = playerGui:FindFirstChild(Config.HUD_NAME)
-	if not hudGui then
-		-- Wait up to 15s for the HUD to appear if not immediately present
-		local startTime = tick()
-		while not hudGui and (tick() - startTime) < 15 do
-			hudGui = playerGui:FindFirstChild(Config.HUD_NAME)
-			if not hudGui then
-				task.wait(0.2)
-			end
-		end
-	end
-
-	if not hudGui then
+	if not hudGui or not hudGui.Parent then
 		return
 	end
 
@@ -76,6 +66,7 @@ Workspace:GetAttributeChangedSignal(Config.ATTR_STATE):Connect(updateHud)
 -- Hook up ChildAdded on PlayerGui in case the ScreenGui is replaced
 playerGui.ChildAdded:Connect(function(child)
 	if child.Name == Config.HUD_NAME then
+		hudGui = child
 		updateHud()
 	end
 end)

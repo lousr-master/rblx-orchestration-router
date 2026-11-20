@@ -1,16 +1,18 @@
+import json
 import os
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mock_provider import MockProvider, empty, fail, ok  # noqa: E402
-from router import DAY, Exhausted, Router, RouterError  # noqa: E402
+from router import DAY, Entry, Exhausted, HttpFailure, Router, RouterError, http_chat  # noqa: E402
 
 MSG = [{"role": "system", "content": "s"}, {"role": "user", "content": "hello"}]
 
@@ -61,14 +63,13 @@ class RouterTests(unittest.TestCase):
     def router(self, cfg, state_path=None):
         return Router(cfg, state_path=state_path, clock=self.clock.now, sleep=self.clock.sleep)
 
-    # ---- fallback and cooldown ----
     def test_429_falls_back_and_cools_down_then_recovers(self):
         r = self.router(self.cfg())
         self.mock.script("a", fail(429, retry_after=30))
         res = r.complete("P", MSG)
         self.assertEqual(res.entry_key, "b")
         self.assertEqual(self.mock.calls, {"a": 1, "b": 1})
-        res = r.complete("P", MSG)  # a is cooling down, must not be called
+        res = r.complete("P", MSG)
         self.assertEqual(res.entry_key, "b")
         self.assertEqual(self.mock.calls["a"], 1)
         self.clock.t += 31
@@ -79,7 +80,7 @@ class RouterTests(unittest.TestCase):
         r = self.router(self.cfg(("a",)))
         e = r.entries["a"]
         self.mock.script("a", fail(500), ok())
-        res = r.complete("P", MSG)  # fails (20s cooldown), router waits 20s, then succeeds
+        res = r.complete("P", MSG)
         self.assertEqual(res.entry_key, "a")
         self.assertEqual(e.fail_streak, 0)
         self.assertGreaterEqual(self.clock.t - 1_000_000.0, 20)
@@ -115,24 +116,59 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(res.entry_key, "b")
         self.assertGreater(r.entries["a"].cooldown_until, self.clock.t)
 
+    def test_reasoning_truncation_raises_clear_error_and_triggers_on_failure(self):
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                _ = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                data = json.dumps({"choices": [{
+                    "finish_reason": "length",
+                    "message": {"content": None, "reasoning_content": "long thought"},
+                }]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        t = threading.Thread(target=srv.handle_request, daemon=True)
+        t.start()
+        try:
+            e = Entry("nim", {"base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1", "model": "m"})
+            with self.assertRaises(HttpFailure) as cm:
+                http_chat(e, MSG, 10)
+            self.assertIn("truncated during reasoning", str(cm.exception))
+        finally:
+            srv.server_close()
+
+        errs = []
+        r2 = Router(self.cfg(), clock=self.clock.now, sleep=self.clock.sleep,
+                    on_failure=lambda k, m, lbl: errs.append((k, lbl)))
+        self.mock.script("a", empty())
+        res = r2.complete("P", MSG)
+        self.assertEqual(res.entry_key, "b")
+        self.assertEqual(errs, [("a", "server")])
+
     def test_network_error_does_not_count_a_request(self):
         cfg = self.cfg()
-        cfg["models"]["a"]["base_url"] = "http://127.0.0.1:9/a/v1"  # nothing listens on port 9
+        cfg["models"]["a"]["base_url"] = "http://127.0.0.1:9/a/v1"
         cfg["models"]["a"]["limits"] = {"rpm": 5}
         r = self.router(cfg)
         res = r.complete("P", MSG)
         self.assertEqual(res.entry_key, "b")
         self.assertEqual(r.entries["a"].events, [])
 
-    # ---- limits ----
     def test_rpm_limit_routes_around_and_waits_when_pinned(self):
         r = self.router(self.cfg(entry_extra={"a": {"limits": {"rpm": 2}}}))
         for _ in range(2):
             self.assertEqual(r.complete("P", MSG).entry_key, "a")
-        self.assertEqual(r.complete("P", MSG).entry_key, "b")  # a is at its limit: not called
+        self.assertEqual(r.complete("P", MSG).entry_key, "b")
         self.assertEqual(self.mock.calls["a"], 2)
         start = self.clock.t
-        self.assertEqual(r.complete("a", MSG).entry_key, "a")  # pinned: waits for the window
+        self.assertEqual(r.complete("a", MSG).entry_key, "a")
         self.assertGreaterEqual(self.clock.t - start, 59)
 
     def test_pinned_wait_too_long_raises(self):
@@ -146,9 +182,9 @@ class RouterTests(unittest.TestCase):
         r = self.router(self.cfg(entry_extra={"a": {"limits": {"tpm": 5000}}}))
         self.mock.default("a", ok(tokens=4000))
         self.assertEqual(r.complete("P", MSG).entry_key, "a")
-        self.assertEqual(r.complete("P", MSG).entry_key, "b")  # 4000 used + ~1500 estimate > 5000
+        self.assertEqual(r.complete("P", MSG).entry_key, "b")
         self.assertEqual(self.mock.calls["a"], 1)
-        self.clock.t += 61  # the minute window has passed
+        self.clock.t += 61
         self.assertEqual(r.complete("P", MSG).entry_key, "a")
 
     def test_request_larger_than_token_limit_is_never_usable(self):
@@ -158,7 +194,6 @@ class RouterTests(unittest.TestCase):
         self.assertIn("larger than the tpm limit", str(cm.exception))
         self.assertEqual(self.mock.calls.get("a", 0), 0)
 
-    # ---- static problems ----
     def test_placeholder_and_missing_key_are_skipped_with_explanation(self):
         cfg = self.cfg(("a", "b", "c"))
         cfg["models"]["a"]["model"] = "EDIT-ME (pick one)"
@@ -188,7 +223,6 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(self.mock.models_seen["a"], ["model-a"])
         self.assertEqual(self.mock.auth_seen["a"], ["Bearer secret-test-key"])
 
-    # ---- strategies ----
     def test_start_after_rotates_order(self):
         r = self.router(self.cfg(("a", "b", "c")))
         self.assertEqual(r.complete("P", MSG, start_after="a").entry_key, "b")
@@ -202,7 +236,6 @@ class RouterTests(unittest.TestCase):
         self.assertEqual(used.count("a"), 3)
         self.assertEqual(used.count("b"), 3)
 
-    # ---- persistence ----
     def test_state_survives_restart(self):
         with tempfile.TemporaryDirectory() as d:
             sp = Path(d) / "router_state.json"
@@ -210,19 +243,18 @@ class RouterTests(unittest.TestCase):
             r = self.router(cfg, state_path=sp)
             self.mock.script("b", fail(429, retry_after=600))
             r.complete("P", MSG)
-            r.complete("P", MSG)  # a now used twice (2/2 per day)
+            r.complete("P", MSG)
             with self.assertRaises(Exhausted):
-                r.complete("P", MSG)  # a at its limit, b answers 429 and cools down for 600s
+                r.complete("P", MSG)
             self.assertTrue(sp.exists())
             r2 = self.router(cfg, state_path=sp)
             self.assertEqual(len(r2.entries["a"].events), 2)
             self.assertGreater(r2.entries["b"].cooldown_until, self.clock.t)
             self.mock.calls.clear()
             with self.assertRaises(Exhausted):
-                r2.complete("P", MSG)  # both unusable from the saved state alone
+                r2.complete("P", MSG)
             self.assertEqual(self.mock.calls, {})
 
-    # ---- concurrency (real clock/threads) ----
     def run_threads(self, r, target, n):
         out, errs = [], []
 

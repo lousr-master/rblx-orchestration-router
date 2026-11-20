@@ -4,8 +4,8 @@ Roblox multi-model orchestrator (stdlib only, Python 3.9+).
 
 Reads spec/tasks.json, sends each task (plus SPEC.md and CONTRACT.md) to the model or model pool
 assigned to it through the router (router.py), writes the returned .luau files into src/, runs
-Selene/StyLua/luau-analyze if installed, retries with the error text on failure, and writes a report
-you can paste back to the planner. Independent tasks run in parallel.
+Selene/StyLua/luau-analyze if installed, retries with the error text on failure, escalates to a
+supervisor pool when configured, and writes a report. Independent tasks run in parallel.
 
 Usage:
   python orchestrate.py --list
@@ -15,6 +15,9 @@ Usage:
   python orchestrate.py --force         # re-run everything
   python orchestrate.py --parallel N    # max tasks at once (1 = sequential)
   python orchestrate.py --router-status # show limits, cooldowns and key status per model entry
+  python orchestrate.py --review        # run holistic 1-call audit -> reports/review.md
+  python orchestrate.py --fix-review    # fix Critical/Major issues in reports/review.md -> checks + playtest
+  python orchestrate.py --model-stats   # show per-model pass/fail/latency stats
 """
 import argparse
 import json
@@ -26,6 +29,7 @@ import subprocess
 import sys
 import threading
 import traceback
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
@@ -40,9 +44,10 @@ CONTRACT_PATH = ROOT / "spec" / "CONTRACT.md"
 REPORTS_DIR = ROOT / "reports"
 STATE_PATH = REPORTS_DIR / "state.json"
 ROUTER_STATE_PATH = REPORTS_DIR / "router_state.json"
+MODEL_STATS_PATH = REPORTS_DIR / "model_stats.json"
+REVIEW_PATH = REPORTS_DIR / "review.md"
+FIX_REVIEW_PATH = REPORTS_DIR / "fix_review.md"
 
-# Block markers. The closing "===" of a header line is optional, because some models leave it out
-# (seen with gemini-3.5-flash-lite: "=== FILE: src/x.luau" with no closing "===").
 FILE_RE = re.compile(
     r"^[ \t]*={2,}[ \t]*FILE:[ \t]*(?P<path>[^\r\n]*?)[ \t]*(?:={2,})?[ \t]*\r?\n"
     r"(?P<body>.*?)\r?\n[ \t]*={2,}[ \t]*END FILE[ \t]*(?:={2,})?[ \t]*(?=\r?\n|\Z)", re.S | re.M)
@@ -50,18 +55,29 @@ SUMMARY_RE = re.compile(
     r"^[ \t]*={2,}[ \t]*SUMMARY[ \t]*(?:={2,})?[ \t]*\r?\n"
     r"(?P<body>.*?)\r?\n[ \t]*={2,}[ \t]*END SUMMARY[ \t]*(?:={2,})?[ \t]*(?=\r?\n|\Z)", re.S | re.M)
 
-# Playtest markers printed by the test scripts the cloud model writes (see SYSTEM_RULES). Studio puts a
-# timestamp before each console line and "  -  Script:line" after it, so these are searched, not anchored.
 PASS_RE = re.compile(r"PIPELINE_PASS[ \t]*:[ \t]*(?P<name>[\w.\-]+)")
 FAIL_RE = re.compile(r"PIPELINE_FAIL[ \t]*:[ \t]*(?P<name>[\w.\-]+)(?:[ \t]*:[ \t]*(?P<reason>[^\r\n]*))?")
 DONE_RE = re.compile(r"PIPELINE_DONE\b")
 STUDIO_SUFFIX_RE = re.compile(r"[ \t]{2}-[ \t]{2}[^\r\n]*:\d+[ \t]*$")
+STUDIO_TS_RE = re.compile(r"^\d{2}:\d{2}:\d{2}(?:\.\d+)?[ \t]+")
+CONSOLE_ERR_RE = re.compile(r"\b(?:error|exception|attempt to|is not a valid member|PIPELINE_FAIL)\b", re.I)
 CONSOLE_TAIL_LINES = 40
 CONSOLE_TAIL_CHARS = 3000
+SUPERVISOR_CONTEXT_BUDGET = 40000
+HEARTBEAT_S = 15.0
+GENERIC_ERR_HEADERS = (
+    "StyLua (syntax/parse):",
+    "Selene (lint):",
+    "luau-analyze (types):",
+    "Playtest FAILED.",
+    "Studio build FAILED.",
+)
 
 PRINT_LOCK = threading.Lock()
-# Studio can run only one build or playtest at a time (one open place), however many tasks run in parallel.
 STUDIO_LOCK = threading.Lock()
+PHASE_LOCK = threading.Lock()
+ACTIVE_PHASES = {}
+LAST_LOG_TIME = [time.monotonic()]
 
 SYSTEM_RULES = """You are a Roblox Luau engineer working inside a multi-agent pipeline.
 Other engineers write the other files, so you must follow the CONTRACT exactly: use the module
@@ -77,6 +93,9 @@ Code rules:
   src/client (*.client.luau), shared modules in src/shared (*.luau). Never trust the client.
 - Get shared modules with: local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 - Do not create files that are not listed under REQUIRED OUTPUTS.
+- Handle already-connected players on startup: iterate `Players:GetPlayers()` as well as `Players.PlayerAdded`.
+- Connect `Tool.Activated` once when creating/cloning a Tool; never bind `Activated` inside `workspace.DescendantAdded`.
+- Use `:WaitForChild()` / `:FindFirstChild(..., true)` safely (never assume `.Server`), guard async state across respawns/re-entry, and never start polling `while` loops inside event callbacks.
 
 Test scripts: a required output under src/server/tests/ is a Studio test script. The pipeline runs
 it in a playtest and reads only these exact print lines, one per line, from the Studio console:
@@ -110,7 +129,6 @@ reviewer must check or any gap in the contract>
 === END SUMMARY ===
 """
 
-# Added to the retry message when the reply had a format problem, so the model sees the exact shape.
 FORMAT_HINT = (
     "\n\nRequired format, exactly (no markdown fences, nothing outside the blocks). Each marker is on "
     "its own line and the header line ends with ===:\n"
@@ -126,7 +144,154 @@ FORMAT_HINT = (
 
 def log(msg):
     with PRINT_LOCK:
+        LAST_LOG_TIME[0] = time.monotonic()
         print(msg, flush=True)
+
+
+def set_phase(tid, phase=None):
+    with PHASE_LOCK:
+        if phase is None:
+            ACTIVE_PHASES.pop(tid, None)
+        else:
+            ACTIVE_PHASES[tid] = (phase, time.monotonic())
+
+
+def maybe_heartbeat(done_count=None, total_count=None):
+    now = time.monotonic()
+    with PRINT_LOCK:
+        if now - LAST_LOG_TIME[0] < HEARTBEAT_S:
+            return
+    with PHASE_LOCK:
+        if not ACTIVE_PHASES:
+            return
+        items = [f"{tid} ({ph}, {int(now - ts)}s)" for tid, (ph, ts) in sorted(ACTIVE_PHASES.items())]
+    prefix = f"status {done_count}/{total_count} done" if total_count is not None else "status"
+    log(f"[{prefix}] active: {', '.join(items)}")
+
+
+def start_heartbeat(stop_event, done_fn=None):
+    def beat():
+        while not stop_event.wait(2.0):
+            d, tot = done_fn() if done_fn else (None, None)
+            maybe_heartbeat(d, tot)
+    t = threading.Thread(target=beat, daemon=True)
+    t.start()
+    return t
+
+
+def summarize_error(err_text, limit=2):
+    picked = []
+    for raw in (err_text or "").splitlines():
+        s = raw.strip()
+        if not s or s.startswith(GENERIC_ERR_HEADERS) or s == "Console output (last lines):":
+            continue
+        s = STUDIO_TS_RE.sub("", STUDIO_SUFFIX_RE.sub("", s)).strip()
+        if s:
+            picked.append(s[:140])
+            if len(picked) >= limit:
+                break
+    if not picked:
+        lines = (err_text or "").strip().splitlines()
+        return lines[0][:140] if lines else "unknown error"
+    return " | ".join(picked)
+
+
+def log_studio_console_summary(tid, label, text, ok, expected=()):
+    if ok:
+        extra = ", ".join(expected) if expected else "BUILD_OK"
+        log(f"[{tid}] {label} PASS: {extra}")
+        return
+    lines = []
+    for raw in (text or "").splitlines():
+        s = STUDIO_TS_RE.sub("", STUDIO_SUFFIX_RE.sub("", raw.strip())).strip()
+        if s and CONSOLE_ERR_RE.search(s):
+            lines.append(s[:140])
+    for ln in lines[:3]:
+        log(f"[{tid}]   studio: {ln}")
+
+
+def warn_checkers():
+    stylua, selene = shutil.which("stylua"), shutil.which("selene")
+    if not stylua and not selene:
+        log("WARNING: neither stylua nor selene is installed; files will not be parsed or linted.")
+        return
+    if not stylua:
+        log("WARNING: stylua not installed; syntax will not be parsed.")
+    if not selene:
+        log("WARNING: selene not installed; no lint checks will run.")
+    elif not (ROOT / "roblox.yml").exists():
+        log("WARNING: roblox.yml missing; run `selene generate-roblox-std` once for Roblox lint.")
+
+
+class ModelStats:
+    def __init__(self, path=MODEL_STATS_PATH):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.data = self._load()
+
+    def _load(self):
+        if not self.path.exists():
+            return {"entries": {}}
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and isinstance(d.get("entries"), dict):
+                return d
+        except (OSError, ValueError):
+            pass
+        return {"entries": {}}
+
+    def _entry(self, key, model):
+        ent = self.data["entries"].setdefault(key, {
+            "model": model, "calls": 0, "pass_first_try": 0, "pass_retry": 0,
+            "format_fail": 0, "check_fail": 0, "playtest_fail": 0, "http_errors": 0,
+            "total_latency_s": 0.0,
+        })
+        if model:
+            ent["model"] = model
+        return ent
+
+    def _save(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def record_attempt(self, entry_key, model, latency_s, outcome):
+        with self.lock:
+            ent = self._entry(entry_key, model)
+            ent["calls"] += 1
+            ent["total_latency_s"] += float(latency_s or 0.0)
+            if outcome in ent:
+                ent[outcome] += 1
+            self._save()
+
+    def record_http_error(self, entry_key, model, _label):
+        with self.lock:
+            ent = self._entry(entry_key, model)
+            ent["http_errors"] += 1
+            self._save()
+
+    def format_table(self):
+        with self.lock:
+            ents = dict(self.data.get("entries") or {})
+        if not ents:
+            return "No model stats recorded yet."
+        rows = [("entry", "model", "calls", "1st-ok", "retry-ok", "fmt-fail", "chk-fail", "pt-fail", "http-err", "avg-s")]
+        ordered = sorted(ents.items(), key=lambda kv: (-(kv[1].get("calls") or 0), kv[0]))
+        for k, d in ordered:
+            calls = d.get("calls", 0)
+            avg = f"{d.get('total_latency_s', 0.0) / calls:.1f}s" if calls else "-"
+            rows.append((
+                k, str(d.get("model", ""))[:32], calls,
+                d.get("pass_first_try", 0), d.get("pass_retry", 0),
+                d.get("format_fail", 0), d.get("check_fail", 0), d.get("playtest_fail", 0),
+                d.get("http_errors", 0), avg,
+            ))
+        widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
+        return "\n".join("  ".join(str(c).ljust(widths[i]) for i, c in enumerate(r)).rstrip() for r in rows)
 
 
 def load_env():
@@ -239,6 +404,52 @@ def gather_context(task, tasks_by_id):
     return files
 
 
+def list_project_luau_files():
+    files = []
+    for base in ("src", "studio"):
+        p = ROOT / base
+        if p.exists():
+            for f in sorted(p.rglob("*.luau")):
+                files.append(f.relative_to(ROOT).as_posix())
+    return files
+
+
+def gather_supervisor_context(task, tasks_by_id, budget_chars=SUPERVISOR_CONTEXT_BUDGET):
+    """Task outputs/deps/context unconditionally, plus relevant project files up to budget_chars."""
+    files = {}
+    used = 0
+    priority = list(task["outputs"])
+    for dep in task.get("depends_on", []):
+        priority.extend(tasks_by_id[dep].get("outputs", []))
+    priority.extend(task.get("context_files", []))
+
+    for rel in priority:
+        if rel in files:
+            continue
+        text = read_text(ROOT / rel)
+        if text:
+            files[rel] = text
+            used += len(text)
+
+    all_luau = list_project_luau_files()
+    extras = ([p for p in all_luau if p.startswith("src/shared/")]
+              + [p for p in all_luau if not p.startswith(("src/shared/", "src/server/tests/"))]
+              + [p for p in all_luau if p.startswith("src/server/tests/")])
+    omitted = []
+    for rel in extras:
+        if rel in files:
+            continue
+        text = read_text(ROOT / rel)
+        if not text:
+            continue
+        if used + len(text) <= budget_chars:
+            files[rel] = text
+            used += len(text)
+        else:
+            omitted.append(rel)
+    return files, omitted
+
+
 def parse_response(text, allowed):
     files, problems = {}, []
     for m in FILE_RE.finditer(text):
@@ -257,11 +468,25 @@ def parse_response(text, allowed):
     return files, summary, problems
 
 
+def parse_project_response(text):
+    """Parse FILE blocks allowing any valid src/ or studio/ .luau path (used by --fix-review)."""
+    files, problems = {}, []
+    for m in FILE_RE.finditer(text):
+        path = clean_path(m.group("path"))
+        body = m.group("body")
+        if path is None:
+            problems.append(f"Invalid output path '{m.group('path').strip()}'; ignored.")
+            continue
+        body = re.sub(r"^```[a-zA-Z]*\n|\n```$", "", body.strip("\n")) + "\n"
+        files[path] = body
+    if not files:
+        problems.append("No valid FILE blocks returned.")
+    s = SUMMARY_RE.search(text)
+    summary = s.group("body").strip() if s else "(no summary returned)"
+    return files, summary, problems
+
+
 def playtest_verdict(console, expected):
-    """Read the markers in the Studio console text. Returns (status, detail).
-    pass      every expected test printed PIPELINE_PASS, none printed PIPELINE_FAIL, PIPELINE_DONE was printed.
-    fail      something is wrong with the cloud model's work; detail goes back to it.
-    no_result nothing usable came back (empty text). A person must look; asking the cloud model cannot help."""
     text = console or ""
     if not text.strip():
         return "no_result", "the playtest returned no console text"
@@ -270,7 +495,6 @@ def playtest_verdict(console, expected):
     for m in FAIL_RE.finditer(text):
         reason = STUDIO_SUFFIX_RE.sub("", m.group("reason") or "").strip()
         failed.append((m.group("name"), reason))
-    # Other tasks' test scripts keep running in every playtest. Only failures of THIS task's tests count here.
     failed = [(n, r) for n, r in failed if not expected or n in expected]
     failed_names = {n for n, _ in failed}
     done = bool(DONE_RE.search(text))
@@ -289,8 +513,6 @@ def playtest_verdict(console, expected):
 
 
 def run_playtest(task, cfg, raw_dir, attempt, expected):
-    """Run the configured playtest command. Returns (console_text, problem).
-    (None, None) means no command is configured. problem is a text when the command itself failed."""
     pcfg = cfg.get("playtest") or {}
     template = pcfg.get("command")
     if not template:
@@ -307,15 +529,15 @@ def run_playtest(task, cfg, raw_dir, attempt, expected):
     (raw_dir / f"{task['id']}.playtest{attempt}.txt").write_text(
         r.stdout + "\n--- stderr ---\n" + r.stderr, encoding="utf-8")
     if r.returncode != 0:
-        return r.stdout, f"The playtest command exited with code {r.returncode}: {r.stderr.strip()[:300]}"
+        return r.stdout, f"The playtest command exited with code {r.returncode}: {r.stderr.strip()[-400:]}"
     return r.stdout, None
 
 
 def playtest_step(task, cfg, raw_dir, attempt, result):
-    """Returns None (passed, or not run), "stop" (a person must look; result is already set) or a
-    failure text to send back to the cloud model."""
     expected = list((task.get("playtest") or {}).get("tests", []))
+    t0 = time.monotonic()
     console, problem = run_playtest(task, cfg, raw_dir, attempt, expected)
+    dt = time.monotonic() - t0
     if console is None and problem is None:
         result["playtest"] = "not run"
         result["notes"].append('playtest NOT run: no "playtest" command in pipeline.config.json, '
@@ -327,19 +549,18 @@ def playtest_step(task, cfg, raw_dir, attempt, result):
     status, detail = playtest_verdict(console, expected)
     if status == "pass":
         result["playtest"] = "pass"
+        log(f"[{task['id']}] playtest PASS: {', '.join(expected) or 'ok'} ({dt:.1f}s)")
         return None
     if status == "no_result":
         result.update(status="needs_review", playtest="no result", errors=[
             "Playtest gave no usable result: " + detail + ". Check Studio, the Rojo connection and the "
             "local model. Asking the cloud model again cannot fix this."])
         return "stop"
+    log_studio_console_summary(task["id"], "playtest", console, False, expected)
     result["playtest"] = f"fail (round {attempt})"
     return ("Playtest FAILED. The files passed the file checks, then ran in Studio. "
             "The test script reported:\n" + detail)
 
-
-# A build script may not touch scripts or the Rojo-managed locations. A plain text scan, because the script is
-# run by a small local model without supervision; this is a safety net, not a proof.
 BUILD_SCRIPT_DENY = [
     (re.compile(r"\.Source\b"), ".Source (script contents)"),
     (re.compile(r"\bloadstring\b"), "loadstring"),
@@ -356,9 +577,6 @@ def scan_build_script(text):
 
 
 def exec_step(task, cfg, raw_dir, attempt, result):
-    """Build the non-script Studio parts. Returns None (built), "stop" (a person must look; result is set) or a
-    failure text for the cloud model (the build script itself is wrong).
-    Exit codes of the command: 0 built, 2 the script failed or was refused (cloud model can fix it), others infrastructure."""
     spec = task["studio_exec"]
     script = clean_path(spec.get("script", ""))
     if script is None or script not in task["outputs"]:
@@ -377,6 +595,7 @@ def exec_step(task, cfg, raw_dir, attempt, result):
         return "stop"
     cmd = [str(c).replace("{task_id}", task["id"]).replace("{script}", script) for c in template]
     env = {**os.environ, "PIPELINE_TASK_ID": task["id"], "PIPELINE_ROUND": str(attempt)}
+    t0 = time.monotonic()
     try:
         with STUDIO_LOCK:
             r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -389,9 +608,11 @@ def exec_step(task, cfg, raw_dir, attempt, result):
         r.stdout + "\n--- stderr ---\n" + r.stderr, encoding="utf-8")
     if r.returncode == 0:
         result["studio_build"] = "built"
+        log(f"[{task['id']}] studio_exec: BUILD_OK ({time.monotonic() - t0:.1f}s)")
         return None
     if r.returncode == 2:
         result["studio_build"] = f"script error (round {attempt})"
+        log_studio_console_summary(task["id"], "studio_exec", r.stdout or r.stderr, False)
         return ("Studio build FAILED. The build script ran in Studio and reported:\n"
                 + (r.stdout.strip() or r.stderr.strip())[-CONSOLE_TAIL_CHARS:])
     result.update(status="needs_review", studio_build="could not run", errors=[
@@ -400,7 +621,6 @@ def exec_step(task, cfg, raw_dir, attempt, result):
 
 
 def run_checks(paths):
-    """Return (errors, notes). Format with StyLua (a parse failure there is a syntax error)."""
     errors, notes = [], []
     abs_paths = [str(ROOT / p) for p in paths]
     stylua, selene, luau = shutil.which("stylua"), shutil.which("selene"), shutil.which("luau-analyze")
@@ -438,9 +658,293 @@ def run_checks(paths):
     return errors, notes
 
 
-def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
+def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir, result,
+                        last_errors, allowed, attempt_idx, stats=None):
+    """One clean escalation pass using the 'supervisor' pool. Updates result in place."""
+    log(f"[{task['id']}] worker retries exhausted -> calling supervisor...")
+    ctx_files, omitted = gather_supervisor_context(task, tasks_by_id)
+    parts = [
+        "SUPERVISOR ESCALATION: A worker failed after exhausting retries on this task.",
+        "Diagnose the root cause from the failure output and current disk files, then output fixed complete files.",
+        "",
+        f"TASK {task['id']}: {task.get('title', '')}",
+        "",
+        task["description"],
+        "",
+        "REQUIRED OUTPUTS:",
+        *[f"- {o}" for o in task["outputs"]],
+    ]
+    tests = (task.get("playtest") or {}).get("tests")
+    if tests:
+        parts.append("\nPLAYTEST: the test script must print PIPELINE_PASS for: " + ", ".join(tests))
+    if result.get("summary"):
+        parts.append("\nLAST WORKER SUMMARY:\n" + result["summary"])
+    parts.append("\nFAILURE DETAILS:\n" + "\n\n".join(last_errors))
+    if ctx_files:
+        parts.append("\nCURRENT FILES ON DISK:")
+        for path, text in ctx_files.items():
+            parts.append(f"\n--- {path} ---\n{text}")
+    if omitted:
+        parts.append("\nOther project files omitted for context budget: " + ", ".join(omitted))
+
+    system = f"{SYSTEM_RULES}\n\n# SPEC\n{spec}\n\n# CONTRACT\n{contract}"
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(parts)}]
+    try:
+        set_phase(task["id"], "calling supervisor")
+        res = router.complete("supervisor", messages)
+    except RouterError as e:
+        result["errors"] = list(last_errors) + [f"Supervisor router: {e}"]
+        result["status"] = "needs_review"
+        return result
+
+    tok_s = f", {res.tokens} tok" if res.tokens else ""
+    log(f"[{task['id']}] supervisor <- {res.entry_key} ({res.latency_s:.1f}s{tok_s})")
+    result["served_by"].append(f"supervisor: {res.entry_key} ({res.model})")
+    result["notes"].extend(f"supervisor router: {n}" for n in res.notes)
+    (raw_dir / f"{task['id']}.supervisor.txt").write_text(res.text, encoding="utf-8")
+
+    files, summary, problems = parse_response(res.text, allowed)
+    if summary and summary != "(no summary returned)":
+        result["summary"] = summary
+    errors = list(problems)
+    if files:
+        for rel, body in files.items():
+            dest = ROOT / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(body, encoding="utf-8")
+        set_phase(task["id"], "supervisor checks")
+        errs, notes = run_checks(list(files))
+        errors.extend(errs)
+        result["notes"] = [n for n in result["notes"] if "router:" in n] + notes
+        result["files"] = list(files)
+
+    stage_fail = "format_fail" if problems else ("check_fail" if errors else None)
+    if not errors and task.get("studio_exec"):
+        log(f"[{task['id']}] supervisor running studio_exec...")
+        set_phase(task["id"], "supervisor studio_exec")
+        outcome = exec_step(task, cfg, raw_dir, attempt_idx, result)
+        if outcome == "stop":
+            return result
+        if outcome:
+            errors.append(outcome)
+            stage_fail = "playtest_fail"
+    if not errors and task.get("playtest"):
+        log(f"[{task['id']}] supervisor running playtest...")
+        set_phase(task["id"], "supervisor playtest")
+        outcome = playtest_step(task, cfg, raw_dir, attempt_idx, result)
+        if outcome == "stop":
+            return result
+        if outcome:
+            errors.append(outcome)
+            stage_fail = "playtest_fail"
+    if stats:
+        stats.record_attempt(res.entry_key, res.model, res.latency_s, stage_fail or "pass_retry")
+
+    result["errors"] = errors
+    if not errors:
+        result["status"] = "ok"
+        result["notes"].append("supervisor: resolved worker failure")
+    else:
+        result["status"] = "needs_review"
+        result["notes"].append("supervisor: attempted fix, still failing")
+    return result
+
+
+def run_review(router, cfg, spec, contract, run_dir=None):
+    """Holidef run_review(router, cfg, spec, contract, run_dir=None):"""
+    """Holistic 1-call audit across SPEC, CONTRACT, and all src/ + studio/ files -> reports/review.md."""
+    target = "supervisor" if ("supervisor" in router.pools or "supervisor" in router.entries) else cfg["default_model"]
+    luau_files = list_project_luau_files()
+    parts = [
+        "Perform a holistic engineering audit of this Roblox project against SPEC and CONTRACT.",
+        "Report ONLY real defects, cross-file mismatches, race conditions, memory leaks, missing edge cases, "
+        "or UX/visual rough edges, ordered Critical -> Major -> Minor, with exact file paths and concrete fixes.",
+        "Keep it concise and actionable.",
+        "",
+        f"# SPEC\n{spec}",
+        "",
+        f"# CONTRACT\n{contract}",
+        "",
+        "# PROJECT FILES",
+    ]
+    for rel in luau_files:
+        text = read_text(ROOT / rel)
+        if text:
+            parts.append(f"\n--- {rel} ---\n{text}")
+
+    messages = [
+        {"role": "system", "content": "You are a senior Roblox Luau reviewer. Be direct, specific, and concise."},
+        {"role": "user", "content": "\n".join(parts)},
+    ]
+    stop_hb = threading.Event()
+    start_heartbeat(stop_hb)
+    set_phase("review", f"calling {target}")
+    try:
+        log(f"[review] auditing {len(luau_files)} file(s) via {target}...")
+        try:
+            res = router.complete(target, messages)
+        except RouterError as e:
+            raise SystemExit(f"Review failed: {e}")
+        tok_s = f", {res.tokens} tok" if res.tokens else ""
+        log(f"[review] <- {res.entry_key} ({res.latency_s:.1f}s{tok_s})")
+    finally:
+        stop_hb.set()
+        set_phase("review", None)
+
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    report = "\n".join([
+        f"# Pipeline Review ({ts})",
+        "",
+        f"- target: {target}",
+        f"- served by: {res.entry_key} ({res.model})",
+        f"- files reviewed: {len(luau_files)}",
+        "",
+        res.text.strip(),
+        "",
+    ])
+    REVIEW_PATH.write_text(report, encoding="utf-8")
+    if run_dir is not None:
+        (run_dir / "review.md").write_text(report, encoding="utf-8")
+    print(f"\nReview: {REVIEW_PATH}")
+
+
+def run_fix_review(router, cfg, tasks, spec, contract, stats=None, run_dir=None):
+    """Consume reports/review.md, fix Critical/Major issues via supervisor, check, and playtest."""
+    if not REVIEW_PATH.exists():
+        raise SystemExit(
+            f"{REVIEW_PATH} not found. Run `python orchestrate.py --review` first or pass `--review --fix-review`."
+        )
+    review_text = read_text(REVIEW_PATH)
+    target = "supervisor" if ("supervisor" in router.pools or "supervisor" in router.entries) else cfg["default_model"]
+    luau_files = list_project_luau_files()
+    prioritized = [p for p in luau_files if p in review_text] + [p for p in luau_files if p not in review_text]
+
+    files_ctx, omitted, used = {}, [], 0
+    for rel in prioritized:
+        txt = read_text(ROOT / rel)
+        if not txt:
+            continue
+        if used + len(txt) <= SUPERVISOR_CONTEXT_BUDGET or rel in review_text:
+            files_ctx[rel] = txt
+            used += len(txt)
+        else:
+            omitted.append(rel)
+
+    parts = [
+        "FIX REVIEW DEFECTS: Read the code review below and fix all Critical and Major defects "
+        "(plus any Minor defects in files you already modify).",
+        "Follow SPEC and CONTRACT strictly. Output ONLY the modified files (complete file contents) "
+        "in exact `=== FILE: <path> ===` blocks plus `=== SUMMARY ===`.",
+        "",
+        f"# REVIEW REPORT\n{review_text}",
+        "",
+        "# CURRENT PROJECT FILES",
+    ]
+    for rel, txt in files_ctx.items():
+        parts.append(f"\n--- {rel} ---\n{txt}")
+    if omitted:
+        parts.append("\nOmitted for context budget: " + ", ".join(omitted))
+
+    system = f"{SYSTEM_RULES}\n\n# SPEC\n{spec}\n\n# CONTRACT\n{contract}"
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(parts)}]
+    REPORTS_DIR.mkdir(exist_ok=True)
+
+    served_by, last_errors, summary, touched = [], [], "", []
+    status = "NEEDS_REVIEW"
+    stop_hb = threading.Event()
+    start_heartbeat(stop_hb)
+    try:
+        for attempt in range(1, 3):
+            set_phase("fix-review", f"calling {target}")
+            log(f"[fix-review] attempt {attempt}/2 -> calling {target}...")
+            try:
+                res = router.complete(target, messages)
+            except RouterError as e:
+                last_errors = [f"Router: {e}"]
+                break
+            tok_s = f", {res.tokens} tok" if res.tokens else ""
+            log(f"[fix-review] attempt {attempt}/2 <- {res.entry_key} ({res.latency_s:.1f}s{tok_s})")
+            served_by.append(f"{res.entry_key} ({res.model}) on attempt {attempt}")
+            (REPORTS_DIR / f"fix_review.attempt{attempt}.txt").write_text(res.text, encoding="utf-8")
+            files, summary, problems = parse_project_response(res.text)
+            errors = list(problems)
+            if files:
+                set_phase("fix-review", "checking")
+                for rel, body in files.items():
+                    dest = ROOT / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(body, encoding="utf-8")
+                touched = list(files)
+                errs, _ = run_checks(touched)
+                errors.extend(errs)
+            stage_fail = "format_fail" if problems else ("check_fail" if errors else None)
+
+            infra_stop = False
+            if not errors:
+                for t in tasks:
+                    if t.get("studio_exec") and clean_path(t["studio_exec"].get("script", "")) in touched:
+                        set_phase("fix-review", f"studio_exec ({t['id']})")
+                        dummy_res = {"notes": []}
+                        out = exec_step(t, cfg, REPORTS_DIR, attempt, dummy_res)
+                        if out == "stop":
+                            errors.extend(dummy_res.get("errors") or ["studio_exec stopped"])
+                            infra_stop = True
+                            break
+                        if out:
+                            errors.append(out)
+                            stage_fail = "playtest_fail"
+            if not errors:
+                for t in tasks:
+                    if t.get("playtest"):
+                        set_phase("fix-review", f"playtest ({t['id']})")
+                        dummy_res = {"notes": []}
+                        out = playtest_step(t, cfg, REPORTS_DIR, attempt, dummy_res)
+                        if out == "stop":
+                            errors.extend(dummy_res.get("errors") or ["playtest stopped"])
+                            infra_stop = True
+                            break
+                        if out:
+                            errors.append(out)
+                            stage_fail = "playtest_fail"
+            if stats and not infra_stop:
+                stats.record_attempt(res.entry_key, res.model, res.latency_s,
+                                     stage_fail or ("pass_first_try" if attempt == 1 else "pass_retry"))
+            last_errors = errors
+            if not errors:
+                status = "OK"
+                break
+            log(f"[fix-review] attempt {attempt} failed: {summarize_error(errors[0])}")
+            if infra_stop:
+                break
+            messages.append({"role": "assistant", "content": res.text})
+            messages.append({"role": "user", "content":
+                             "Your previous fix failed these checks. Fix them and resend the modified files "
+                             "in the same format:\n" + "\n\n".join(errors)})
+    finally:
+        stop_hb.set()
+        set_phase("fix-review", None)
+
+    lines = [
+        f"# Fix-Review Report ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})",
+        "",
+        f"- status: {status}",
+        f"- served by: {'; '.join(served_by) or 'none'}",
+        f"- files modified: {', '.join(touched) or 'none'}",
+        "",
+        "## Summary",
+        summary or "(none)",
+    ]
+    if last_errors:
+        lines += ["", "## Errors", "```", "\n\n".join(last_errors), "```"]
+    text = "\n".join(lines) + "\n"
+    FIX_REVIEW_PATH.write_text(text, encoding="utf-8")
+    if run_dir is not None:
+        (run_dir / "fix_review.md").write_text(text, encoding="utf-8")
+    print(f"\nFix-review ({status}): {FIX_REVIEW_PATH}")
+
+def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None):
     target = target_of(task, cfg)
-    keys, pool = router.resolve(target)  # RouterError for an unknown name
+    keys, pool = router.resolve(target)
     allowed = []
     for o in task["outputs"]:
         c = clean_path(o)
@@ -471,7 +975,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
         result["served_by"].append(f"{res.entry_key} ({res.model}) on attempt {attempt}")
         result["notes"].extend(f"router: {n}" for n in res.notes)
         reply = res.text
-        log(f"[{task['id']}] attempt {attempt}/{max_attempts} -> calling {target}...")
+        log(f"[{task['id']}] attempt {attempt}/{max_attempts} <- {res.entry_key} ({res.model})")
         (raw_dir / f"{task['id']}.attempt{attempt}.txt").write_text(reply, encoding="utf-8")
         files, summary, problems = parse_response(reply, allowed)
         result["summary"] = summary
@@ -486,20 +990,33 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
             errors.extend(errs)
             result["notes"] = [n for n in result["notes"] if n.startswith("router:")] + notes
             result["files"] = list(files)
+
+        stage_fail = "format_fail" if problems else ("check_fail" if errors else None)
         if not errors and task.get("studio_exec"):
             log(f"[{task['id']}] running studio_exec...")
             outcome = exec_step(task, cfg, raw_dir, attempt, result)
             if outcome == "stop":
+                if stats:
+                    stats.record_attempt(res.entry_key, res.model, res.latency_s, "playtest_fail")
                 return result
             if outcome:
                 errors.append(outcome)
+                stage_fail = "playtest_fail"
         if not errors and task.get("playtest"):
             log(f"[{task['id']}] running playtest...")
             outcome = playtest_step(task, cfg, raw_dir, attempt, result)
             if outcome == "stop":
+                if stats:
+                    stats.record_attempt(res.entry_key, res.model, res.latency_s, "playtest_fail")
                 return result
             if outcome:
                 errors.append(outcome)
+                stage_fail = "playtest_fail"
+        if stats:
+            stats.record_attempt(
+                res.entry_key, res.model, res.latency_s,
+                stage_fail or ("pass_first_try" if attempt == 1 else "pass_retry"),
+            )
         result["errors"] = errors
         if not errors:
             result["status"] = "ok"
@@ -511,62 +1028,86 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir):
                          "Your previous answer failed these checks. Fix them and resend ALL required "
                          "files in the same format:\n" + "\n\n".join(errors)
                          + (FORMAT_HINT if format_problem else "")})
-    result["status"] = "needs_review"  # every round used and the problem is still there: flag it for a person
+
+    has_supervisor = "supervisor" in router.pools or "supervisor" in router.entries
+    if has_supervisor and target != "supervisor":
+        return run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir, result,
+                                   result["errors"], allowed, max_attempts + 1, stats=stats)
+    result["status"] = "needs_review"
     return result
 
 
-def run_one(task, by_id, router, cfg, spec, contract, run_dir):
+def run_one(task, by_id, router, cfg, spec, contract, run_dir, stats=None, progress=None):
+    t0 = time.monotonic()
     log(f"[{task['id']}] running...")
     try:
-        r = run_task(task, by_id, router, cfg, spec, contract, run_dir)
+        r = run_task(task, by_id, router, cfg, spec, contract, run_dir, stats=stats)
     except RouterError as e:
         r = {"id": task["id"], "target": target_of(task, cfg), "served_by": [], "attempts": 0,
              "status": "failed", "files": [], "summary": "", "errors": [f"Router: {e}"], "notes": []}
-    except Exception as e:  # a bug or bad config in one task must not take down the others
+    except Exception as e:
         r = {"id": task["id"], "target": target_of(task, cfg), "served_by": [], "attempts": 0,
              "status": "failed", "files": [], "summary": "",
              "errors": [f"{type(e).__name__}: {e}", traceback.format_exc(limit=3)], "notes": []}
     via = r["served_by"][-1].split(" ")[0] if r["served_by"] else "-"
-    log(f"[{task['id']}] {r['status']} after {r['attempts']} attempt(s), last served by {via}")
+    prog_s = ""
+    if progress:
+        lock, done_cnt, total = progress
+        with lock:
+            done_cnt[0] += 1
+            prog_s = f" [{done_cnt[0]}/{total}]"
+    log(f"[{task['id']}] {r['status']} after {r['attempts']} attempt(s), last served by {via} "
+        f"({time.monotonic() - t0:.1f}s){prog_s}")
     return r
 
-
-def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel):
+def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel, stats=None):
+    t_run = time.monotonic()
     selected_ids = {t["id"] for t in selected}
     failed = {tid for tid, s in state.items() if s != "ok" and tid not in selected_ids}
     results, skipped = {}, []
     remaining, running = list(selected), {}
-    with ThreadPoolExecutor(max_workers=max(1, parallel)) as ex:
-        while remaining or running:
-            changed = True
-            while changed:  # skip anything that depends on a failed or skipped task, transitively
-                changed = False
+    progress = (threading.Lock(), [0], len(selected))
+    stop_hb = threading.Event()
+    start_heartbeat(stop_hb, lambda: (progress[1][0], progress[2]))
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, parallel)) as ex:
+            while remaining or running:
+                changed = True
+                while changed:
+                    changed = False
+                    for t in list(remaining):
+                        if any(d in failed for d in t.get("depends_on", [])):
+                            bad = next(d for d in t.get("depends_on", []) if d in failed)
+                            remaining.remove(t)
+                            skipped.append(t["id"])
+                            failed.add(t["id"])
+                            with progress[0]:
+                                progress[1][0] += 1
+                                d_now = progress[1][0]
+                            log(f"[{t['id']}] SKIPPED (blocked by failed dep: {bad}) [{d_now}/{progress[2]}]")
+                            changed = True
                 for t in list(remaining):
-                    if any(d in failed for d in t.get("depends_on", [])):
-                        remaining.remove(t)
-                        skipped.append(t["id"])
-                        failed.add(t["id"])
-                        changed = True
-            for t in list(remaining):
-                if len(running) >= parallel:
+                    if len(running) >= parallel:
+                        break
+                    if any(d in selected_ids and d not in results for d in t.get("depends_on", [])):
+                        continue
+                    remaining.remove(t)
+                    running[ex.submit(run_one, t, by_id, router, cfg, spec, contract, run_dir, stats, progress)] = t
+                if not running:
                     break
-                if any(d in selected_ids and d not in results for d in t.get("depends_on", [])):
-                    continue
-                remaining.remove(t)
-                running[ex.submit(run_one, t, by_id, router, cfg, spec, contract, run_dir)] = t
-            if not running:
-                break
-            done, _ = wait(list(running), return_when=FIRST_COMPLETED)
-            for fut in done:
-                t = running.pop(fut)
-                r = fut.result()
-                results[t["id"]] = r
-                state[t["id"]] = r["status"]
-                if r["status"] != "ok":
-                    failed.add(t["id"])
-                STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+                done, _ = wait(list(running), return_when=FIRST_COMPLETED)
+                for fut in done:
+                    t = running.pop(fut)
+                    r = fut.result()
+                    results[t["id"]] = r
+                    state[t["id"]] = r["status"]
+                    if r["status"] != "ok":
+                        failed.add(t["id"])
+                    STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    finally:
+        stop_hb.set()
     ordered = [results[t["id"]] for t in selected if t["id"] in results]
-    return ordered, skipped
+    return ordered, skipped, time.monotonic() - t_run
 
 
 def write_report(results, run_dir, skipped, router):
@@ -624,7 +1165,6 @@ def write_studio_handoff(tasks, results, run_dir):
 
 
 def make_run_dir():
-    """Report folder named by timestamp; a numeric suffix if two runs start in the same second."""
     base = datetime.now().strftime("%Y%m%d-%H%M%S")
     for n in range(1, 100):
         d = REPORTS_DIR / (base if n == 1 else f"{base}-{n}")
@@ -639,7 +1179,7 @@ def make_run_dir():
 def waves(selected):
     ids = {t["id"] for t in selected}
     level = {}
-    for t in selected:  # already in dependency order
+    for t in selected:
         level[t["id"]] = 1 + max([level[d] for d in t.get("depends_on", []) if d in ids] or [0])
     return level
 
@@ -653,13 +1193,24 @@ def main():
     ap.add_argument("--parallel", type=int)
     ap.add_argument("--router-status", action="store_true")
     ap.add_argument("--all", action="store_true", help="with --router-status, show idle entries too")
+    ap.add_argument("--review", action="store_true",
+                    help="run 1-call holistic audit across SPEC, CONTRACT, and project files -> reports/review.md")
+    ap.add_argument("--fix-review", action="store_true",
+                    help="fix Critical/Major issues from reports/review.md, then run checks and playtests")
+    ap.add_argument("--model-stats", action="store_true", help="show per-model pass/fail/latency stats")
     args = ap.parse_args()
 
     load_env()
     cfg = read_json(CONFIG_PATH)
     REPORTS_DIR.mkdir(exist_ok=True)
+    stats = ModelStats(MODEL_STATS_PATH)
+
+    if args.model_stats:
+        print(stats.format_table())
+        return 0
+
     try:
-        router = Router(cfg, state_path=ROUTER_STATE_PATH, log=log)
+        router = Router(cfg, state_path=ROUTER_STATE_PATH, log=log, on_failure=stats.record_http_error)
     except RouterError as e:
         raise SystemExit(f"Config problem: {e}")
 
@@ -673,7 +1224,7 @@ def main():
     by_id = {t["id"]: t for t in tasks}
     state = read_json(STATE_PATH) if STATE_PATH.exists() else {}
 
-    for t in tasks:  # every target must exist, even for tasks that are not selected
+    for t in tasks:
         try:
             router.resolve(target_of(t, cfg))
         except RouterError as e:
@@ -691,6 +1242,7 @@ def main():
     if "TODO" in contract:
         print("WARNING: CONTRACT.md still contains TODO markers. Workers will guess; fix it first.")
     check_output_conflicts(tasks)
+    warn_checkers()
     parallel = args.parallel or cfg.get("router", {}).get("max_parallel", 3)
 
     if args.dry_run:
@@ -709,12 +1261,37 @@ def main():
         print(f"max parallel tasks: {parallel}")
         return
 
+    if (args.review or args.fix_review) and not args.force and not args.task:
+        if args.review:
+            run_review(router, cfg, spec, contract)
+        if args.fix_review:
+            run_fix_review(router, cfg, tasks, spec, contract, stats=stats)
+        print("\n" + router.format_status(active_only=True))
+        return 0
+
     run_dir = make_run_dir()
-    results, skipped = run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel)
+    results, skipped, elapsed = run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel, stats=stats)
     write_report(results, run_dir, skipped, router)
     write_studio_handoff(tasks, results, run_dir)
+    n_ok = sum(1 for r in results if r["status"] == "ok")
+    rev = [r["id"] for r in results if r["status"] == "needs_review"]
+    fld = [r["id"] for r in results if r["status"] == "failed"]
+    print(
+        f"\nSummary: {n_ok}/{len(selected)} ok, {len(rev)} needs_review"
+        + (f" ({', '.join(rev)})" if rev else "")
+        + f", {len(fld)} failed"
+        + (f" ({', '.join(fld)})" if fld else "")
+        + f", {len(skipped)} skipped"
+        + (f" ({', '.join(skipped)})" if skipped else "")
+        + f" in {elapsed:.1f}s"
+    )
     print(f"\nReport: {run_dir / 'report.md'}\nStudio hand-off: {run_dir / 'studio_handoff.md'}")
-    print("\n" + router.format_status())
+    
+    if args.review:
+        run_review(router, cfg, spec, contract, run_dir=run_dir)
+    if args.fix_review:
+        run_fix_review(router, cfg, tasks, spec, contract, stats=stats, run_dir=run_dir)
+    print("\n" + router.format_status(active_only=True))
 
 
 if __name__ == "__main__":

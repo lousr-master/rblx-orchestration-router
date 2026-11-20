@@ -26,7 +26,7 @@ local function isPlayerAlive(player: Player): boolean
 	if not char then
 		return false
 	end
-	local hum = char:FindFirstChild("Humanoid") :: Humanoid
+	local hum = char:FindFirstChild("Humanoid") :: Humanoid?
 	return hum ~= nil and hum.Health > 0
 end
 
@@ -45,7 +45,7 @@ local function cleanupEnemies()
 	table.clear(lastAttackTimes)
 end
 
-local function createEnemy(wave: number, spawnPos: Vector3): Model
+local function createEnemy(wave: number, spawnPos: Vector3, offsetIndex: number): Model
 	local enemy = Instance.new("Model")
 	enemy.Name = Config.ENEMY_TAG
 	CollectionService:AddTag(enemy, Config.ENEMY_TAG)
@@ -56,7 +56,7 @@ local function createEnemy(wave: number, spawnPos: Vector3): Model
 	hrp.Color = Color3.fromRGB(155, 40, 40)
 	hrp.Material = Enum.Material.SmoothPlastic
 	hrp.CanCollide = true
-	hrp.CFrame = CFrame.new(spawnPos + Vector3.new(0, 1.8, 0))
+	hrp.CFrame = CFrame.new(spawnPos + Vector3.new(offsetIndex * 3, 1.8, 0))
 	hrp.Parent = enemy
 	enemy.PrimaryPart = hrp
 
@@ -138,15 +138,19 @@ local function createEnemy(wave: number, spawnPos: Vector3): Model
 	end)
 
 	humanoid.Died:Connect(function()
-		local current = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
+		local currentVal = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
+		local current = if type(currentVal) == "number" then currentVal else 0
 		Workspace:SetAttribute(Config.ATTR_ENEMIES_LEFT, math.max(0, current - 1))
+		lastAttackTimes[enemy] = nil
 		for _, p in ipairs(enemy:GetDescendants()) do
 			if p:IsA("BasePart") then
 				p.CanCollide = false
 			end
 		end
 		task.delay(1, function()
-			enemy:Destroy()
+			if enemy.Parent then
+				enemy:Destroy()
+			end
 		end)
 	end)
 
@@ -168,7 +172,7 @@ task.spawn(function()
 	loadDeadPlayers()
 
 	if Workspace:GetAttribute("PipelineTestMode") then
-		local tests = ServerScriptService.Server:FindFirstChild("tests")
+		local tests = ServerScriptService:FindFirstChild("tests", true)
 		if tests and tests:FindFirstChild("CombatTest") then
 			local start = os.clock()
 			while not Workspace:GetAttribute("TestDone_CombatTest") and os.clock() - start < 15 do
@@ -189,9 +193,13 @@ task.spawn(function()
 			end)
 
 			local count = WaveMath.enemyCount(waveNum)
-			for i = 1, count do
-				local sp = spawns[((i - 1) % #spawns) + 1]
-				createEnemy(waveNum, (sp :: BasePart).Position)
+			if #spawns > 0 then
+				for i = 1, count do
+					local spawnIdx = ((i - 1) % #spawns) + 1
+					local offsetIndex = math.floor((i - 1) / #spawns)
+					local sp = spawns[spawnIdx]
+					createEnemy(waveNum, (sp :: BasePart).Position, offsetIndex)
+				end
 			end
 
 			Workspace:SetAttribute(Config.ATTR_ENEMIES_LEFT, count)
@@ -199,7 +207,7 @@ task.spawn(function()
 			Workspace:SetAttribute(Config.ATTR_STATE, Config.STATE_IN_WAVE)
 
 			-- Wave monitoring
-			while Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT) > 0 do
+			while (Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT) :: number) > 0 do
 				local anyAlive = false
 				local players = Players:GetPlayers()
 				for _, p in ipairs(players) do
@@ -215,8 +223,11 @@ task.spawn(function()
 				end
 
 				for _, enemy in ipairs(enemyFolder:GetChildren()) do
+					if not enemy:IsA("Model") then
+						continue
+					end
 					pcall(function()
-						local hum = enemy:FindFirstChild("Humanoid") :: Humanoid
+						local hum = enemy:FindFirstChild("Humanoid") :: Humanoid?
 						local root = enemy.PrimaryPart
 						if not hum or hum.Health <= 0 or not root then
 							return
@@ -242,7 +253,7 @@ task.spawn(function()
 								if now - last >= Config.ENEMY_ATTACK_COOLDOWN then
 									lastAttackTimes[enemy] = now
 									local targetHum =
-										nearest.Character:FindFirstChild("Humanoid") :: Humanoid
+										nearest.Character:FindFirstChild("Humanoid") :: Humanoid?
 									if targetHum then
 										targetHum:TakeDamage(Config.ENEMY_DAMAGE)
 									end

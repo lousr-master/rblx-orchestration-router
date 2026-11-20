@@ -133,7 +133,9 @@ class RobloxMcp:
             "studio_id": sid, "datamodel_type": "Edit",
             "code": f'game:GetService("Workspace"):SetAttribute("PipelineTestMode", {val})',
         }}, timeout=15.0)
-        return bool(res.get("isError"))
+        parts = [c["text"] for c in res.get("content", []) if isinstance(c, dict) and isinstance(c.get("text"), str)]
+        text = "\n".join(parts) if parts else json.dumps(res)
+        return bool(res.get("isError")), text
 
     def get_studio_id(self, wait_s=8.0):
         deadline = time.time() + wait_s

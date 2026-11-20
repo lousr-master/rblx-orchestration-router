@@ -18,9 +18,6 @@ CHECKER_EXTS = ("", ".exe", ".cmd", ".bat")
 
 
 def path_without_checkers(path_value):
-    """PATH with every folder removed that holds stylua, selene or luau-analyze.
-    The tests use a temp folder with no rokit.toml and no stylua.toml, so real checkers
-    (Rokit launchers) would fail there. The tests must run as if no checker is installed."""
     keep = []
     for p in path_value.split(os.pathsep):
         if not p:
@@ -39,6 +36,18 @@ class PipelineTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.mock.stop()
+
+    def test_compact_error_summary_and_skip_log(self):
+        mod = self.load_orch()
+        msg = "Playtest FAILED.\nConsole output (last lines):\n12:00:01.100  PIPELINE_FAIL: works: bad dmg  -  Server - t:9"
+        self.assertEqual(mod.summarize_error(msg), "PIPELINE_FAIL: works: bad dmg")
+
+        self.write(self.cfg(), [self.task("t1"), self.task("t2", ["t1"])])
+        self.mock.default("a", ok(text="no file blocks"))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("[t2] SKIPPED (blocked by failed dep: t1) [2/2]", r.stdout)
+        self.assertIn("Summary: 0/2 ok, 1 needs_review (t1), 0 failed, 1 skipped (t2)", r.stdout)
 
     def setUp(self):
         self.mock.scripts.clear()
@@ -142,7 +151,6 @@ class PipelineTests(unittest.TestCase):
         report = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
         self.assertIn("served by: b (model-b)", report)
         self.assertIn("router: a failed", report)
-        # the cooldown is remembered by the next run
         status = self.run_orch("--router-status").stdout
         self.assertIn("cooling down", status)
 
@@ -260,7 +268,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("NEEDS_REVIEW", report)
         self.assertIn("Needs your review", report)
         self.assertIn("Skipped (blocked by failed deps): t2", report)
-        self.assertEqual(self.mock.calls["a"], 2 * 2)  # 3 tasks start, 2 are not blocked; 2 rounds each
+        self.assertEqual(self.mock.calls["a"], 2 * 2)
 
     def playtest_task(self, tid="t1", tests=("works",)):
         t = self.task(tid)
@@ -269,7 +277,6 @@ class PipelineTests(unittest.TestCase):
         return t
 
     def write_fake_playtest(self, outputs):
-        """A playtest command that prints outputs[n] on its n-th call (the last one repeats)."""
         (self.dir / "fake_playtest.py").write_text(
             "import json, pathlib, sys\n"
             f"outs = {outputs!r}\n"
@@ -335,61 +342,6 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("playtest NOT run", report)
         self.assertIn("playtest: not run", report)
 
-    def exec_task(self, tid="t1"):
-        t = self.task(tid)
-        t["outputs"] = [f"studio/build/{tid}.luau"]
-        t["studio_exec"] = {"script": f"studio/build/{tid}.luau"}
-        return t
-
-    def write_fake_exec(self, codes):
-        """A studio_exec command that exits with codes[n] on its n-th call (the last one repeats)."""
-        (self.dir / "fake_exec.py").write_text(
-            "import pathlib, sys\n"
-            f"codes = {codes!r}\n"
-            "p = pathlib.Path('exec_count.txt')\n"
-            "n = int(p.read_text()) if p.exists() else 0\n"
-            "p.write_text(str(n + 1))\n"
-            "c = codes[min(n, len(codes) - 1)]\n"
-            "print('Error: attempt to index nil' if c == 2 else 'BUILD_OK')\n"
-            "sys.exit(c)\n", encoding="utf-8")
-
-    def exec_cfg(self):
-        return self.cfg(studio_exec={"command": [sys.executable, "fake_exec.py"], "timeout": 60})
-
-    def test_studio_build_script_error_goes_back_to_the_model_then_passes(self):
-        self.write(self.exec_cfg(), [self.exec_task()])
-        self.write_fake_exec([2, 0])
-        r = self.run_orch()
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(self.state()["t1"], "ok")
-        self.assertEqual(self.mock.calls["a"], 2)
-        self.assertTrue((self.dir / "studio" / "build" / "t1.luau").exists())
-        self.assertIn("studio build: built", (self.dir / "reports" / "latest.md").read_text(encoding="utf-8"))
-
-    def test_studio_build_infrastructure_failure_stops_without_asking_the_model_again(self):
-        self.write(self.exec_cfg(), [self.exec_task()])
-        self.write_fake_exec([1])
-        r = self.run_orch()
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertEqual(self.state()["t1"], "needs_review")
-        self.assertEqual(self.mock.calls["a"], 1)
-
-    def test_studio_build_without_command_stops_with_a_message(self):
-        self.write(self.cfg(), [self.exec_task()])
-        r = self.run_orch()
-        self.assertEqual(self.state()["t1"], "needs_review")
-        self.assertIn("no studio_exec.command", (self.dir / "reports" / "latest.md").read_text(encoding="utf-8"))
-
-    def test_build_script_touching_scripts_is_refused_before_studio(self):
-        self.write(self.exec_cfg(), [self.exec_task()])
-        self.write_fake_exec([0])
-        self.mock.default("a", ok(text="=== FILE: studio/build/t1.luau ===\n"
-                                       "local s = Instance.new(\"Script\")\ns.Source = 'x'\n"
-                                       "=== END FILE ===\n=== SUMMARY ===\nx\n=== END SUMMARY ==="))
-        r = self.run_orch()
-        self.assertEqual(self.state()["t1"], "needs_review")
-        self.assertFalse((self.dir / "exec_count.txt").exists())  # the command never ran
-
     def test_playtest_verdicts(self):
         mod = self.load_orch()
         v = mod.playtest_verdict
@@ -423,7 +375,6 @@ class PipelineTests(unittest.TestCase):
         return t
 
     def write_fake_exec(self, codes):
-        """A studio_exec command that exits with codes[n] on its n-th call and prints a line."""
         (self.dir / "fake_exec.py").write_text(
             "import pathlib, sys\n"
             f"codes = {codes!r}\n"
@@ -465,7 +416,7 @@ class PipelineTests(unittest.TestCase):
         r = self.run_orch()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(self.state()["t1"], "ok")
-        self.assertEqual((self.dir / "exec_count.txt").read_text(), "1")  # only the clean script reached Studio
+        self.assertEqual((self.dir / "exec_count.txt").read_text(), "1")
 
     def test_exec_task_without_command_needs_review(self):
         self.write(self.cfg(), [self.exec_task()])
@@ -503,6 +454,81 @@ class PipelineTests(unittest.TestCase):
         r = self.run_orch("--dry-run")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("Unknown model or pool 'nope'", r.stderr)
+
+    def test_supervisor_fixes_exhausted_worker_task(self):
+        cfg = self.cfg()
+        cfg["models"]["sup"] = {"base_url": self.mock.url("sup"), "model": "model-sup", "api_key_env": "TEST_KEY"}
+        cfg["pools"]["supervisor"] = {"entries": ["sup"], "max_attempts": 1}
+        self.write(cfg, [self.task("t1"), self.task("t2", ["t1"])])
+        self.mock.script("a", ok(text="no file blocks here"), ok(text="no file blocks here"))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        st = self.state()
+        self.assertEqual(st["t1"], "ok")
+        self.assertEqual(st["t2"], "ok")
+        self.assertEqual(self.mock.calls["a"], 3)
+        self.assertEqual(self.mock.calls["sup"], 1)
+        report = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("supervisor: sup (model-sup)", report)
+
+    def test_supervisor_not_called_on_infra_failure(self):
+        cfg = self.playtest_cfg()
+        cfg["models"]["sup"] = {"base_url": self.mock.url("sup"), "model": "model-sup", "api_key_env": "TEST_KEY"}
+        cfg["pools"]["supervisor"] = {"entries": ["sup"], "max_attempts": 1}
+        self.write(cfg, [self.playtest_task()])
+        self.write_fake_playtest([""])
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.state()["t1"], "needs_review")
+        self.assertEqual(self.mock.calls.get("sup", 0), 0)
+
+    def test_supervisor_still_failing_marks_needs_review(self):
+        cfg = self.cfg()
+        cfg["models"]["sup"] = {"base_url": self.mock.url("sup"), "model": "model-sup", "api_key_env": "TEST_KEY"}
+        cfg["pools"]["supervisor"] = {"entries": ["sup"], "max_attempts": 1}
+        self.write(cfg, [self.task("t1")])
+        self.mock.default("a", ok(text="bad"))
+        self.mock.default("sup", ok(text="still bad"))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.state()["t1"], "needs_review")
+        self.assertEqual(self.mock.calls["sup"], 1)
+
+    def test_review_writes_review_md(self):
+        cfg = self.cfg()
+        cfg["models"]["sup"] = {"base_url": self.mock.url("sup"), "model": "model-sup", "api_key_env": "TEST_KEY"}
+        cfg["pools"]["supervisor"] = {"entries": ["sup"], "max_attempts": 1}
+        self.write(cfg, [self.task("t1")])
+        (self.dir / "src" / "shared").mkdir(parents=True)
+        (self.dir / "src" / "shared" / "Config.luau").write_text("--!strict\nreturn {}\n", encoding="utf-8")
+        self.mock.default("sup", ok(text="Critical: none\nMinor: Config is empty"))
+        r = self.run_orch("--review")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        rev = (self.dir / "reports" / "review.md").read_text(encoding="utf-8")
+        self.assertIn("served by: sup (model-sup)", rev)
+        self.assertIn("Config is empty", rev)
+        self.assertEqual(self.mock.calls.get("a", 0), 0)
+
+    def test_model_stats_and_fix_review(self):
+        cfg = self.cfg()
+        cfg["models"]["sup"] = {"base_url": self.mock.url("sup"), "model": "model-sup", "api_key_env": "TEST_KEY"}
+        cfg["pools"]["supervisor"] = {"entries": ["sup"], "max_attempts": 1}
+        self.write(cfg, [self.task("t1")])
+        (self.dir / "src" / "shared").mkdir(parents=True)
+        (self.dir / "src" / "shared" / "t1.luau").write_text("--!strict\nreturn { old = true }\n", encoding="utf-8")
+        (self.dir / "reports").mkdir(exist_ok=True)
+        (self.dir / "reports" / "review.md").write_text("Critical: fix src/shared/t1.luau", encoding="utf-8")
+        self.mock.default("sup", ok(text=(
+            "=== FILE: src/shared/t1.luau ===\n--!strict\nreturn { fixed = true }\n=== END FILE ===\n"
+            "=== SUMMARY ===\nfixed t1\n=== END SUMMARY ==="
+        )))
+        r = self.run_orch("--fix-review")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("fixed = true", (self.dir / "src" / "shared" / "t1.luau").read_text(encoding="utf-8"))
+        self.assertIn("status: OK", (self.dir / "reports" / "fix_review.md").read_text(encoding="utf-8"))
+        st_out = self.run_orch("--model-stats").stdout
+        self.assertIn("sup", st_out)
+        self.assertIn("model-sup", st_out)
 
 
 if __name__ == "__main__":
