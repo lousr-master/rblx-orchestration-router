@@ -48,10 +48,9 @@ As of 2026-11-21. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 - `mcp_client.py` is Windows-only (`mcp.bat`).
 
 ## Next (in agreed order)
-1. Review `reports/model_stats.json` after at least two full Gemini-first runs (`8.1`).
-2. Enrich `Config.luau` (weapons/grip, enemies, arena, HUD, animations) + Studio-readable template guide, then re-run Wave Survival polish (`8.2`).
-3. Design (no code until approved) and implement `orchestrate.py --plan` (`8.3`).
-4. Later backlog: remove/replace unused `studio_run.py`/Bonsai, general `profiles` refactor for non-Roblox projects.
+1. Review `reports/model_stats.json` (`python orchestrate.py --model-stats`) after 8.2 / next runs and confirm `coder-strong` / `coder-light` order (`8.1`).
+2. Plan and build the extensible catalog/behavior architecture (external planner writes `/spec`): `EnemyCatalog`, `WeaponCatalog`, `ItemCatalog` + modular behavior handlers under unified `WaveService` / `CombatService`.
+3. Optional later: add `check_contract_modules()` validation to `orchestrate.py`, remove unused `studio_run.py`/Bonsai, and general `profiles` refactor for non-Roblox projects.
 
 ## Resume prompt for a fresh chat
-Continue the orchestration pipeline (repo zip attached). Rules: strict $0, plain dense answers, no coaching, ask clarifying questions plainly, give instructions in ASD-STE100, do not assume, keep pasting to a minimum. Read `STATUS.md` and `pipeline.config.json` first, then continue from `Next`.
+See attached `pipeline.zip`.

@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local ServerStorage = game:GetService("ServerStorage")
 local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -10,31 +11,61 @@ local Config = require(Shared:WaitForChild("Config"))
 local lastSwingTime: { [number]: number } = {}
 
 local function createLeaderstats(player: Player)
-	if player:FindFirstChild("leaderstats") then
-		return
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if not leaderstats then
+		local folder = Instance.new("Folder")
+		folder.Name = "leaderstats"
+		folder.Parent = player
+		leaderstats = folder
 	end
 
-	local leaderstats = Instance.new("Folder")
-	leaderstats.Name = "leaderstats"
-	leaderstats.Parent = player
-
-	local kills = Instance.new("IntValue")
-	kills.Name = Config.KILL_STAT_NAME
-	kills.Value = 0
-	kills.Parent = leaderstats
+	if leaderstats and not leaderstats:FindFirstChild(Config.KILL_STAT_NAME) then
+		local kills = Instance.new("IntValue")
+		kills.Name = Config.KILL_STAT_NAME
+		kills.Value = 0
+		kills.Parent = leaderstats
+	end
 end
 
-local function spawnHitVFX(position: Vector3)
-	local spark = Instance.new("Part")
-	spark.Name = "HitSpark"
-	spark.Anchored = true
-	spark.CanCollide = false
-	spark.Material = Enum.Material.Neon
-	spark.Color = Color3.fromRGB(255, 255, 255)
-	spark.Size = Vector3.new(0.5, 0.5, 0.5)
-	spark.Position = position
-	spark.Parent = Workspace
-	Debris:AddItem(spark, 0.18)
+local function createHitSparks(position: Vector3)
+	local distance = Config.Sword.SparkSpeed * Config.Sword.SparkDuration
+	for _ = 1, Config.Sword.SparkCount do
+		local spark = Instance.new("Part")
+		spark.Name = "HitSpark"
+		spark.Size = Config.Sword.SparkSize
+		spark.Color = Config.Sword.SparkColor
+		spark.Material = Enum.Material.Neon
+		spark.Anchored = true
+		spark.CanCollide = false
+		spark.CFrame = CFrame.new(position)
+			* CFrame.Angles(
+				math.rad(math.random(0, 360)),
+				math.rad(math.random(0, 360)),
+				math.rad(math.random(0, 360))
+			)
+		spark.Parent = Workspace
+
+		local dir =
+			Vector3.new(math.random() * 2 - 1, math.random() * 0.8 + 0.2, math.random() * 2 - 1)
+		if dir.Magnitude < 0.001 then
+			dir = Vector3.yAxis
+		end
+		local targetPos = position + dir.Unit * distance
+
+		local info = TweenInfo.new(
+			Config.Sword.SparkDuration,
+			Enum.EasingStyle.Quad,
+			Enum.EasingDirection.Out
+		)
+		local tween = TweenService:Create(spark, info, {
+			Position = targetPos,
+			Transparency = 1,
+			Size = Vector3.zero,
+		})
+
+		tween:Play()
+		Debris:AddItem(spark, Config.Sword.SparkDuration)
+	end
 end
 
 local function flashEnemy(enemy: Model)
@@ -43,16 +74,16 @@ local function flashEnemy(enemy: Model)
 	end
 	enemy:SetAttribute("IsFlashing", true)
 
-	local originalColors: { [BasePart]: Color3 } = {}
+	local originalStates: { [BasePart]: Color3 } = {}
 	for _, part in ipairs(enemy:GetDescendants()) do
 		if part:IsA("BasePart") then
-			originalColors[part] = part.Color
-			part.Color = Color3.fromRGB(255, 255, 255)
+			originalStates[part] = part.Color
+			part.Color = Config.Sword.HitFlashColor
 		end
 	end
 
-	task.delay(0.12, function()
-		for part, color in pairs(originalColors) do
+	task.delay(Config.Sword.HitFlashDuration, function()
+		for part, color in pairs(originalStates) do
 			if part.Parent then
 				part.Color = color
 			end
@@ -63,45 +94,42 @@ local function flashEnemy(enemy: Model)
 	end)
 end
 
-local function handleSwordActivation(player: Player)
-	local now = os.clock()
-	local userId = player.UserId
-	if lastSwingTime[userId] and (now - lastSwingTime[userId]) < Config.SWORD_COOLDOWN then
-		return
-	end
-	lastSwingTime[userId] = now
-
+local function handleHitValidation(player: Player)
 	local character = player.Character
-	if not character or not character.PrimaryPart then
+	if not character then
+		return
+	end
+	local charRoot = character.PrimaryPart or character:FindFirstChild("HumanoidRootPart")
+	if not charRoot or not charRoot:IsA("BasePart") then
 		return
 	end
 
-	local charPos = character.PrimaryPart.Position
-	local charLook = character.PrimaryPart.CFrame.LookVector
+	local rayOrigin = charRoot.Position
+	local rayDir = charRoot.CFrame.LookVector
 
 	for _, enemy in ipairs(CollectionService:GetTagged(Config.ENEMY_TAG)) do
 		if not enemy:IsA("Model") then
 			continue
 		end
-		local enemyRoot = enemy:FindFirstChild("HumanoidRootPart") :: BasePart?
-		local enemyHum = enemy:FindFirstChild("Humanoid") :: Humanoid?
+		local root = enemy:FindFirstChild("HumanoidRootPart")
+		local hum = enemy:FindFirstChild("Humanoid")
 
-		if enemyRoot and enemyHum and enemyHum.Health > 0 then
-			local toEnemy = enemyRoot.Position - charPos
+		if root and root:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 then
+			local toEnemy = root.Position - rayOrigin
 			local dist = toEnemy.Magnitude
 
 			if dist <= Config.SWORD_RANGE then
-				local dot = if dist > 0.001 then charLook:Dot(toEnemy.Unit) else 1
+				local dot = if dist > 0.001 then rayDir:Dot(toEnemy.Unit) else 1
 				if dot > 0 then
-					enemyHum:TakeDamage(Config.SWORD_DAMAGE)
-					spawnHitVFX(enemyRoot.Position)
+					hum:TakeDamage(Config.SWORD_DAMAGE)
+					createHitSparks(root.Position)
 					flashEnemy(enemy)
 
-					if enemyHum.Health <= 0 then
+					if hum.Health <= 0 then
 						local ls = player:FindFirstChild("leaderstats")
 						if ls then
-							local kills = ls:FindFirstChild(Config.KILL_STAT_NAME) :: IntValue?
-							if kills then
+							local kills = ls:FindFirstChild(Config.KILL_STAT_NAME)
+							if kills and kills:IsA("IntValue") then
 								kills.Value += 1
 							end
 						end
@@ -112,35 +140,48 @@ local function handleSwordActivation(player: Player)
 	end
 end
 
+local function setupSword(player: Player, sword: Tool)
+	sword.Activated:Connect(function()
+		local now = os.clock()
+		local last = lastSwingTime[player.UserId] or 0
+		if now - last < Config.SWORD_COOLDOWN then
+			return
+		end
+		lastSwingTime[player.UserId] = now
+		handleHitValidation(player)
+	end)
+end
+
 local function giveSword(player: Player, character: Model)
 	local backpack = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack", 5)
 	if not backpack or not backpack:IsA("Backpack") then
 		return
 	end
-
-	local existingInBackpack = backpack:FindFirstChild(Config.SWORD_NAME)
-	if existingInBackpack then
-		existingInBackpack:Destroy()
-	end
-	local existingInChar = character:FindFirstChild(Config.SWORD_NAME)
-	if existingInChar then
-		existingInChar:Destroy()
-	end
-
-	local weaponsFolder = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
-	if not weaponsFolder then
+	if player.Character ~= character then
 		return
 	end
 
-	local swordTemplate = weaponsFolder:FindFirstChild(Config.SWORD_NAME)
-	if not swordTemplate or not swordTemplate:IsA("Tool") then
+	local weapons = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
+	if not weapons then
 		return
 	end
 
-	local sword = swordTemplate:Clone()
-	sword.Activated:Connect(function()
-		handleSwordActivation(player)
-	end)
+	local template = weapons:FindFirstChild(Config.Templates.Sword)
+	if not template or not template:IsA("Tool") then
+		return
+	end
+
+	local oldBackpack = backpack:FindFirstChild(template.Name)
+	if oldBackpack then
+		oldBackpack:Destroy()
+	end
+	local oldChar = character:FindFirstChild(template.Name)
+	if oldChar then
+		oldChar:Destroy()
+	end
+
+	local sword = template:Clone()
+	setupSword(player, sword)
 	sword.Parent = backpack
 end
 
