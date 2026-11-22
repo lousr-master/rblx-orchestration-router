@@ -19,6 +19,12 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
+from datetime import datetime, timedelta, timezone
+try:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+except ImportError:
+    ZoneInfo = None
+    ZoneInfoNotFoundError = Exception
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 MINUTE, DAY = 60, 86400
@@ -29,6 +35,49 @@ BUSY_POLL = 0.05
 STREAK_RESET_S = 3600
 DEFAULT_OUT_TOKENS = 1500
 
+def _pacific_zi():
+    if ZoneInfo is not None:
+        try:
+            return ZoneInfo("America/Los_Angeles")
+        except (ZoneInfoNotFoundError, OSError):
+            pass
+    return None
+
+
+_PACIFIC_ZI = _pacific_zi()
+
+
+def _us_pacific_dst_bounds(year):
+    mar1 = datetime(year, 3, 1, tzinfo=timezone.utc)
+    nov1 = datetime(year, 11, 1, tzinfo=timezone.utc)
+    return (
+        datetime(year, 3, 8 + (6 - mar1.weekday()) % 7, 10, 0, tzinfo=timezone.utc),
+        datetime(year, 11, 1 + (6 - nov1.weekday()) % 7, 9, 0, tzinfo=timezone.utc),
+    )
+
+
+def pacific_window_bounds(now):
+    """Return (last_midnight_ts, next_midnight_ts) in America/Los_Angeles."""
+    utc_dt = datetime.fromtimestamp(now, tz=timezone.utc)
+    if _PACIFIC_ZI is not None:
+        d = utc_dt.astimezone(_PACIFIC_ZI).date()
+        nd = d + timedelta(days=1)
+        return (
+            datetime(d.year, d.month, d.day, tzinfo=_PACIFIC_ZI).timestamp(),
+            datetime(nd.year, nd.month, nd.day, tzinfo=_PACIFIC_ZI).timestamp(),
+        )
+    dst_start, dst_end = _us_pacific_dst_bounds(utc_dt.year)
+    off = -7 if (dst_start <= utc_dt < dst_end) else -8
+    d = (utc_dt + timedelta(hours=off)).date()
+    nd = d + timedelta(days=1)
+
+    def mid_ts(day):
+        s, e = _us_pacific_dst_bounds(day.year)
+        cand = datetime(day.year, day.month, day.day, 8, 0, tzinfo=timezone.utc)
+        o = -7 if (s <= cand < e) else -8
+        return (datetime(day.year, day.month, day.day, 0, 0, tzinfo=timezone.utc) - timedelta(hours=o)).timestamp()
+
+    return mid_ts(d), mid_ts(nd)
 
 class RouterError(RuntimeError):
     pass
@@ -81,6 +130,9 @@ class Entry:
         except KeyError as e:
             raise RouterError(f"Model entry '{key}' is missing {e}")
         self.api_key_env = cfg.get("api_key_env", "")
+        self.reset = cfg.get("reset", "")
+        if self.reset not in ("", "pacific_midnight"):
+            raise RouterError(f"Model entry '{key}' has unknown reset '{self.reset}'")
         self.temperature = cfg.get("temperature", 0.2)
         self.max_tokens = cfg.get("max_tokens")
         lim = cfg.get("limits") or {}
@@ -192,11 +244,17 @@ class Router:
         return self.entries[key].cfg
 
     def _prune(self, e, now):
-        cut = now - DAY
+        cut = now - (DAY + 3600)
         while e.events and e.events[0][0] <= cut:
             e.events.pop(0)
         while e.error_events and e.error_events[0][0] <= cut:
             e.error_events.pop(0)
+
+    def _window_bounds(self, e, axis, now):
+        if axis == "rpd" and e.reset == "pacific_midnight":
+            return pacific_window_bounds(now)
+        w = MINUTE if axis.endswith("m") else DAY
+        return now - w, None
 
     def _check(self, e, now, est):
         """None if usable, else (reason, seconds until it may be usable | None if never | BUSY)."""
@@ -212,9 +270,11 @@ class Router:
             limit = e.limits[axis]
             if limit is None:
                 continue
-            evs = [x for x in e.events if x[0] > now - w]
+            start, reset_at = self._window_bounds(e, axis, now)
+            evs = [x for x in e.events if x[0] > start]
             if len(evs) >= limit:
-                return (f"{axis} limit {limit} reached", max(evs[len(evs) - limit][0] + w - now, 0.01))
+                wait = max(reset_at - now, 0.01) if reset_at is not None else max(evs[len(evs) - limit][0] + w - now, 0.01)
+                return (f"{axis} limit {limit} reached", wait)
         for axis, w in (("tpm", MINUTE), ("tpd", DAY)):
             limit = e.limits[axis]
             if limit is None:
@@ -235,10 +295,11 @@ class Router:
 
     def _headroom(self, e, now):
         fr = []
-        for axis, w in (("rpm", MINUTE), ("rpd", DAY), ("tpm", MINUTE), ("tpd", DAY)):
+        for axis, _w in (("rpm", MINUTE), ("rpd", DAY), ("tpm", MINUTE), ("tpd", DAY)):
             limit = e.limits[axis]
             if limit:
-                evs = [x for x in e.events if x[0] > now - w]
+                start, _ = self._window_bounds(e, axis, now)
+                evs = [x for x in e.events if x[0] > start]
                 used = len(evs) if axis.startswith("r") else sum(x[1] for x in evs)
                 fr.append(1 - used / limit)
         return min(fr) if fr else 1.0
@@ -425,7 +486,8 @@ class Router:
                     state = "ready"
 
                 def used(axis, w):
-                    evs = [x for x in e.events if x[0] > now - w]
+                    start, _ = self._window_bounds(e, axis, now)
+                    evs = [x for x in e.events if x[0] > start]
                     n = len(evs) if axis.startswith("r") else sum(x[1] for x in evs)
                     return f"{n}/{e.limits[axis] if e.limits[axis] is not None else '-'}"
 
