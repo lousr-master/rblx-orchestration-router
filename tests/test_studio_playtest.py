@@ -62,11 +62,20 @@ class StudioPlaytestTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.fake.stop()
 
+    def test_direct_playtest_reports_set_test_mode_error(self):
+        lad, _ = self.setup_fake_mcp(set_mode_err=True)
+        r = self.run_cmd("--tests", "works", "--polls", "1", "--poll-interval", "0.01", "--direct",
+                         env_extra={"LOCALAPPDATA": str(lad)})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Failed to enable PipelineTestMode", r.stderr)
+    
     def setUp(self):
         self.fake.script.clear()
         self.fake.requests.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        for f in ("studio_playtest.py", "mcp_client.py"):
+            shutil.copy(PROJECT_SRC / f, self.dir / f)
         shutil.copy(PROJECT_SRC / "studio_playtest.py", self.dir / "studio_playtest.py")
         (self.dir / "spec").mkdir()
         (self.dir / "spec" / "mcp_profiles.json").write_text(json.dumps({
@@ -199,7 +208,60 @@ class StudioPlaytestTests(unittest.TestCase):
             self.assertEqual(len(self.fake.requests), 2)
         finally:
             cloud.stop()
+    def setup_fake_mcp(self, set_mode_err=False):
+        lad = self.dir / "localappdata"
+        rdir = lad / "Roblox"
+        rdir.mkdir(parents=True)
+        calls_log = self.dir / "mcp_calls.jsonl"
+        server_py = self.dir / "fake_mcp.py"
+        server_py.write_text(
+            "import json, sys\n"
+            f"log_path = {str(calls_log)!r}\n"
+            f"set_err = {set_mode_err!r}\n"
+            "console_calls = 0\n"
+            "for line in sys.stdin:\n"
+            "    line = line.strip()\n"
+            "    if not line: continue\n"
+            "    msg = json.loads(line)\n"
+            "    if 'id' not in msg: continue\n"
+            "    m, p = msg.get('method'), msg.get('params') or {}\n"
+            "    with open(log_path, 'a', encoding='utf-8') as f:\n"
+            "        f.write(json.dumps({'method': m, 'params': p}) + '\\n')\n"
+            "    if m == 'initialize':\n"
+            "        res = {'protocolVersion': '2024-11-05', 'capabilities': {}}\n"
+            "    elif m == 'tools/call':\n"
+            "        name = p.get('name')\n"
+            "        if name == 'list_roblox_studios':\n"
+            "            res = {'isError': False, 'content': [{'type': 'text', 'text': json.dumps({'studios': [{'id': 's1', 'name': 'TestPlace'}]})}]} \n"
+            "        elif name == 'get_console_output':\n"
+            "            console_calls += 1\n"
+            "            txt = 'old line' if console_calls == 1 else 'old line\\nPIPELINE_PASS: works\\nPIPELINE_DONE'\n"
+            "            res = {'isError': False, 'content': [{'type': 'text', 'text': txt}]}\n"
+            "        elif name == 'execute_luau':\n"
+            "            res = {'isError': bool(set_err), 'content': [{'type': 'text', 'text': 'err' if set_err else 'ok'}]}\n"
+            "        else:\n"
+            "            res = {'isError': False, 'content': [{'type': 'text', 'text': 'ok'}]}\n"
+            "    else:\n"
+            "        res = {}\n"
+            "    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': res}) + '\\n')\n"
+            "    sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        (rdir / "mcp.bat").write_text(f'@echo off\r\n"{sys.executable}" "{server_py}"\r\n', encoding="utf-8")
+        return lad, calls_log
 
+    def test_direct_playtest_unpacks_set_test_mode_and_cleans_up(self):
+        lad, calls_log = self.setup_fake_mcp(set_mode_err=False)
+        r = self.run_cmd("--tests", "works", "--polls", "3", "--poll-interval", "0.01", "--direct",
+                         env_extra={"LOCALAPPDATA": str(lad)})
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("PIPELINE_PASS: works", r.stdout)
+        self.assertNotIn("old line", r.stdout)
+        calls = [json.loads(x) for x in calls_log.read_text(encoding="utf-8").splitlines()]
+        luau_codes = [c["params"]["arguments"]["code"] for c in calls
+                      if c["method"] == "tools/call" and c["params"]["name"] == "execute_luau"]
+        self.assertTrue(any("true" in code for code in luau_codes))
+        self.assertTrue(any("nil" in code for code in luau_codes))
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

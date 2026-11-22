@@ -96,6 +96,8 @@ Code rules:
 - Handle already-connected players on startup: iterate `Players:GetPlayers()` as well as `Players.PlayerAdded`.
 - Connect `Tool.Activated` once when creating/cloning a Tool; never bind `Activated` inside `workspace.DescendantAdded`.
 - Use `:WaitForChild()` / `:FindFirstChild(..., true)` safely (never assume `.Server`), guard async state across respawns/re-entry, and never start polling `while` loops inside event callbacks.
+- Keep scripts data-driven: when writing a Config module, expose tunable numbers, colors, timings, and optional template names cleanly in Config; when writing game scripts, read from Config instead of hardcoding magic values.
+- When a test script checks Studio-built Tools or spawned Models, add a PipelineTestMode geometry check reading any limits/tolerances from Config (if present): verify Tools have Handle, non-colliding welded parts, Grip within Config tolerance, and Models have all parts joined (WeldConstraint/Motor6D) to PrimaryPart with bounding-box size within Config limits and no overlapping/floating spawn parts.
 
 Test scripts: a required output under src/server/tests/ is a Studio test script. The pipeline runs
 it in a playtest and reads only these exact print lines, one per line, from the Studio console:
