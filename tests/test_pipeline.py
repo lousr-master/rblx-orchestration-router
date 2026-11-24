@@ -62,6 +62,7 @@ class PipelineTests(unittest.TestCase):
         (self.dir / "spec").mkdir()
         (self.dir / "spec" / "SPEC.md").write_text("spec", encoding="utf-8")
         (self.dir / "spec" / "CONTRACT.md").write_text("contract", encoding="utf-8")
+        shutil.copy(PROJECT_SRC / "spec" / "TEMPLATE_RULES.md", self.dir / "spec" / "TEMPLATE_RULES.md")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -246,8 +247,12 @@ class PipelineTests(unittest.TestCase):
 
     def test_reply_with_unclosed_file_header_passes_first_try(self):
         self.write(self.cfg(), [self.task("t1")])
-        reply = ("=== FILE: src/shared/t1.luau\n--!strict\nreturn {}\n=== END FILE ===\n"
-                 "=== SUMMARY ===\nbuilt\n=== END SUMMARY ===")
+        reply = (
+            "=== FILE: src/shared/t1.luau\n--!strict\n--[[\n"
+            "FILE: src/shared/t1.luau\nOWNER TASK: t1\nKIND: core\nPURPOSE: Test.\n"
+            "USES: none\nVALUES USED: none\nHOW TO CHANGE: Edit.\nHOW TO ADD: none\n]]\nreturn {}\n"
+            "=== END FILE ===\n=== SUMMARY ===\nbuilt\n=== END SUMMARY ==="
+        )
         self.mock.script("a", ok(text=reply))
         r = self.run_orch()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -410,8 +415,12 @@ class PipelineTests(unittest.TestCase):
     def test_build_script_touching_scripts_is_refused_without_running_studio(self):
         self.write(self.exec_cfg(), [self.exec_task()])
         self.write_fake_exec([0])
-        bad = "=== FILE: studio/build/t1.luau ===\nlocal s = Instance.new(\"Script\")\ns.Source = 'x'\n=== END FILE ===\n"
-        good = "=== FILE: studio/build/t1.luau ===\nprint('BUILD_OK')\n=== END FILE ===\n"
+        hdr = (
+            "--!strict\n--[[\nFILE: studio/build/t1.luau\nOWNER TASK: t1\nKIND: build\nPURPOSE: Build.\n"
+            "USES: none\nVALUES USED: none\nHOW TO CHANGE: Edit.\nHOW TO ADD: none\n]]\n"
+        )
+        bad = f"=== FILE: studio/build/t1.luau ===\n{hdr}local FORCE_REBUILD = false\nlocal s = Instance.new(\"Script\")\ns.Source = 'x'\n=== END FILE ===\n"
+        good = f"=== FILE: studio/build/t1.luau ===\n{hdr}local FORCE_REBUILD = false\nprint('BUILD_OK')\n=== END FILE ===\n"
         self.mock.scripts["a"] = [ok(text=bad), ok(text=good)]
         r = self.run_orch()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -519,7 +528,10 @@ class PipelineTests(unittest.TestCase):
         (self.dir / "reports").mkdir(exist_ok=True)
         (self.dir / "reports" / "review.md").write_text("Critical: fix src/shared/t1.luau", encoding="utf-8")
         self.mock.default("sup", ok(text=(
-            "=== FILE: src/shared/t1.luau ===\n--!strict\nreturn { fixed = true }\n=== END FILE ===\n"
+            "=== FILE: src/shared/t1.luau ===\n--!strict\n--[[\n"
+            "FILE: src/shared/t1.luau\nOWNER TASK: t1\nKIND: core\nPURPOSE: Fixed.\n"
+            "USES: none\nVALUES USED: none\nHOW TO CHANGE: Edit.\nHOW TO ADD: none\n]]\n"
+            "return { fixed = true }\n=== END FILE ===\n"
             "=== SUMMARY ===\nfixed t1\n=== END SUMMARY ==="
         )))
         r = self.run_orch("--fix-review")

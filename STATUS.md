@@ -1,8 +1,10 @@
 # Pipeline status
 
-As of 2026-11-21. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN.md`.
+As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN.md`.
 
 ## Verified on Windows
+- Template pipeline checks (`TEMPLATE_BUILD_TARGET` + Addenda Items 14–19): `spec/TEMPLATE_RULES.md` (2444 chars stripped, injected into `run_task`, `run_supervisor_pass`, `run_fix_review`), line 1 `--!strict` / line 2 `--[[ ... ]]` header check (`init.luau` requires `KIND: core`), Config field pattern (`Shared.NAME = ...`) and `VALUES USED` normalization/match check, numeric literal warnings, `check_contract_modules`, child-name slash check, `init.luau` `GetChildren` loader check, `--force-build` temp-script override, playtest console log scan (`Infinite yield`, `is not a valid member of`, error `Stack Begin`, `ContentId:` warnings, Option B cross-task `needs_review` via `_playtest_errors` in `state.json`), `"foundation gap"` early stop + 200-name Config hint, `docs/MAP.md` + `docs/CHANGE_GUIDE.md` (`--guides`), and `"Tasks without a test"` report line.
+- Unit tests: `test_template_checks.py` passes alongside `test_router.py`, `test_pipeline.py`, `test_studio_playtest.py`, and `test_studio_exec.py` on Windows.
 - Direct Studio MCP (`mcp_client.py` via `mcp.bat` stdio): `studio_exec.py --direct`, `studio_playtest.py --direct` (`--polls 80`), `allow_write` guard, `set_test_mode()` `(bool, text)` fix, `taskkill /T /F /PID`, suffix-prefix `new_lines()` deduplication.
 - Test isolation: `src/server/tests/` scripts gate on `Workspace:GetAttribute("PipelineTestMode")` so manual Play runs only the game.
 - `router.py`: per-entry `est_by_key`, `timeout=600`, `User-Agent`, 24h `error_events` (`SPIKE:`), `active_only` status (`--all` for full list), reasoning-truncation detection, `latency_s`, `on_failure`, optional `"reset": "pacific_midnight"` (stdlib US Pacific DST fallback) on all 8 Google AI Studio entries.

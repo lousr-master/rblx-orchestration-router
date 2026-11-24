@@ -174,6 +174,7 @@ class StudioPlaytestTests(unittest.TestCase):
         shutil.copy(PROJECT_SRC / "router.py", self.dir / "router.py")
         (self.dir / "spec" / "SPEC.md").write_text("spec", encoding="utf-8")
         (self.dir / "spec" / "CONTRACT.md").write_text("contract", encoding="utf-8")
+        shutil.copy(PROJECT_SRC / "spec" / "TEMPLATE_RULES.md", self.dir / "spec" / "TEMPLATE_RULES.md")
         # a tiny cloud mock: always returns the two required files
         sys.path.insert(0, str(HERE))
         from mock_provider import MockProvider
