@@ -1,205 +1,190 @@
 --!strict
-local Players = game:GetService("Players")
-local ServerStorage = game:GetService("ServerStorage")
+--[[
+FILE: src/server/CombatService.server.luau
+OWNER TASK: weapon-combat
+KIND: core
+PURPOSE: Manages player leaderstats, weapon distribution on spawn, tool activation cooldowns, target hit detection, damage, and kill counts.
+USES: CollectionService, Players, ServerStorage, Shared/Config, Shared/Catalog/Weapons, Shared/Variants
+VALUES USED: STAT_KILLS, STARTING_WEAPONS, WEAPONS_FOLDER_NAME, TAG_ENEMY
+HOW TO CHANGE: Adjust weapon cooldowns or damage in Catalog/Weapons entries or adjust starting weapons list in Config/Combat.
+HOW TO ADD: N/A
+]]
+
 local CollectionService = game:GetService("CollectionService")
-local Debris = game:GetService("Debris")
-local TweenService = game:GetService("TweenService")
-local Workspace = game:GetService("Workspace")
-local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local WeaponCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Weapons"))
+local Variants = require(Shared:WaitForChild("Variants"))
 
-local lastSwingTime: { [number]: number } = {}
+local lastAttackTimes: { [Player]: { [string]: number } } = {}
 
-local function createLeaderstats(player: Player)
-	local leaderstats = player:FindFirstChild("leaderstats")
-	if not leaderstats then
-		local folder = Instance.new("Folder")
-		folder.Name = "leaderstats"
-		folder.Parent = player
-		leaderstats = folder
-	end
-
-	if leaderstats and not leaderstats:FindFirstChild(Config.KILL_STAT_NAME) then
-		local kills = Instance.new("IntValue")
-		kills.Name = Config.KILL_STAT_NAME
-		kills.Value = 0
-		kills.Parent = leaderstats
-	end
-end
-
-local function createHitSparks(position: Vector3)
-	local distance = Config.Sword.SparkSpeed * Config.Sword.SparkDuration
-	for _ = 1, Config.Sword.SparkCount do
-		local spark = Instance.new("Part")
-		spark.Name = "HitSpark"
-		spark.Size = Config.Sword.SparkSize
-		spark.Color = Config.Sword.SparkColor
-		spark.Material = Enum.Material.Neon
-		spark.Anchored = true
-		spark.CanCollide = false
-		spark.CFrame = CFrame.new(position)
-			* CFrame.Angles(
-				math.rad(math.random(0, 360)),
-				math.rad(math.random(0, 360)),
-				math.rad(math.random(0, 360))
-			)
-		spark.Parent = Workspace
-
-		local dir =
-			Vector3.new(math.random() * 2 - 1, math.random() * 0.8 + 0.2, math.random() * 2 - 1)
-		if dir.Magnitude < 0.001 then
-			dir = Vector3.yAxis
-		end
-		local targetPos = position + dir.Unit * distance
-
-		local info = TweenInfo.new(
-			Config.Sword.SparkDuration,
-			Enum.EasingStyle.Quad,
-			Enum.EasingDirection.Out
-		)
-		local tween = TweenService:Create(spark, info, {
-			Position = targetPos,
-			Transparency = 1,
-			Size = Vector3.zero,
-		})
-
-		tween:Play()
-		Debris:AddItem(spark, Config.Sword.SparkDuration)
-	end
-end
-
-local function flashEnemy(enemy: Model)
-	if enemy:GetAttribute("IsFlashing") then
+local function onToolActivated(player: Player, tool: Tool, entry: any)
+	local character = player.Character
+	if not character or not character:IsDescendantOf(workspace) then
 		return
 	end
-	enemy:SetAttribute("IsFlashing", true)
 
-	local originalStates: { [BasePart]: Color3 } = {}
-	for _, part in ipairs(enemy:GetDescendants()) do
-		if part:IsA("BasePart") then
-			originalStates[part] = part.Color
-			part.Color = Config.Sword.HitFlashColor
-		end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return
 	end
 
-	task.delay(Config.Sword.HitFlashDuration, function()
-		for part, color in pairs(originalStates) do
-			if part.Parent then
-				part.Color = color
+	local now = os.clock()
+	local playerCooldowns = lastAttackTimes[player]
+	if not playerCooldowns then
+		playerCooldowns = {}
+		lastAttackTimes[player] = playerCooldowns
+	end
+
+	local weaponId: string = entry.id or tool.Name
+	local cooldown: number = entry.cooldown or 0.5
+	local lastTime: number = playerCooldowns[weaponId] or 0
+
+	if now - lastTime < cooldown then
+		return
+	end
+	playerCooldowns[weaponId] = now
+
+	local variantId: string = entry.variant
+	if not variantId then
+		return
+	end
+
+	local variant = Variants.get(variantId)
+	if not variant or type(variant.findTargets) ~= "function" then
+		return
+	end
+
+	local taggedInstances = CollectionService:GetTagged(Config.TAG_ENEMY)
+	local livingEnemies: { Model } = {}
+	for _, inst in ipairs(taggedInstances) do
+		if inst:IsA("Model") then
+			local enemyHum = inst:FindFirstChildOfClass("Humanoid")
+			if enemyHum and enemyHum.Health > 0 then
+				table.insert(livingEnemies, inst)
 			end
 		end
-		if enemy.Parent then
-			enemy:SetAttribute("IsFlashing", nil)
-		end
-	end)
-end
-
-local function handleHitValidation(player: Player)
-	local character = player.Character
-	if not character then
-		return
 	end
-	local charRoot = character.PrimaryPart or character:FindFirstChild("HumanoidRootPart")
-	if not charRoot or not charRoot:IsA("BasePart") then
+
+	local targets: { Model } = variant.findTargets(character, entry, livingEnemies)
+	if not targets then
 		return
 	end
 
-	local rayOrigin = charRoot.Position
-	local rayDir = charRoot.CFrame.LookVector
+	local damage: number = entry.damage or 0
+	local killsToAdd: number = 0
 
-	for _, enemy in ipairs(CollectionService:GetTagged(Config.ENEMY_TAG)) do
-		if not enemy:IsA("Model") then
-			continue
-		end
-		local root = enemy:FindFirstChild("HumanoidRootPart")
-		local hum = enemy:FindFirstChild("Humanoid")
-
-		if root and root:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 then
-			local toEnemy = root.Position - rayOrigin
-			local dist = toEnemy.Magnitude
-
-			if dist <= Config.SWORD_RANGE then
-				local dot = if dist > 0.001 then rayDir:Dot(toEnemy.Unit) else 1
-				if dot > 0 then
-					hum:TakeDamage(Config.SWORD_DAMAGE)
-					createHitSparks(root.Position)
-					flashEnemy(enemy)
-
-					if hum.Health <= 0 then
-						local ls = player:FindFirstChild("leaderstats")
-						if ls then
-							local kills = ls:FindFirstChild(Config.KILL_STAT_NAME)
-							if kills and kills:IsA("IntValue") then
-								kills.Value += 1
-							end
-						end
-					end
+	for _, targetModel in ipairs(targets) do
+		if targetModel and targetModel:IsA("Model") then
+			local targetHum = targetModel:FindFirstChildOfClass("Humanoid")
+			if targetHum and targetHum.Health > 0 then
+				local prevHealth = targetHum.Health
+				targetHum:TakeDamage(damage)
+				if prevHealth > 0 and targetHum.Health <= 0 then
+					killsToAdd += 1
 				end
 			end
 		end
 	end
-end
 
-local function setupSword(player: Player, sword: Tool)
-	sword.Activated:Connect(function()
-		local now = os.clock()
-		local last = lastSwingTime[player.UserId] or 0
-		if now - last < Config.SWORD_COOLDOWN then
-			return
+	if killsToAdd > 0 then
+		local leaderstats = player:FindFirstChild("leaderstats")
+		if leaderstats then
+			local killsStat = leaderstats:FindFirstChild(Config.STAT_KILLS)
+			if killsStat and killsStat:IsA("IntValue") then
+				killsStat.Value += killsToAdd
+			end
 		end
-		lastSwingTime[player.UserId] = now
-		handleHitValidation(player)
-	end)
+	end
 end
 
-local function giveSword(player: Player, character: Model)
-	local backpack = player:FindFirstChildOfClass("Backpack") or player:WaitForChild("Backpack", 5)
-	if not backpack or not backpack:IsA("Backpack") then
-		return
-	end
-	if player.Character ~= character then
+local function giveStartingWeapons(player: Player, character: Model)
+	local weaponsFolder = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
+	if not weaponsFolder then
 		return
 	end
 
-	local weapons = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
-	if not weapons then
-		return
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if not backpack then
+		backpack = player:WaitForChild("Backpack", 3) :: Backpack?
+	end
+	if not backpack then
+		backpack = Instance.new("Backpack")
+		backpack.Parent = player
 	end
 
-	local template = weapons:FindFirstChild(Config.Templates.Sword)
-	if not template or not template:IsA("Tool") then
-		return
+	local startingWeapons: { string } = Config.STARTING_WEAPONS or {}
+
+	for _, weaponId in ipairs(startingWeapons) do
+		local entry = WeaponCatalog.get(weaponId)
+		local toolName: string = if entry and entry.toolName then entry.toolName else weaponId
+
+		for _, item in ipairs(backpack:GetChildren()) do
+			if item.Name == toolName then
+				item:Destroy()
+			end
+		end
+
+		for _, item in ipairs(character:GetChildren()) do
+			if item.Name == toolName then
+				item:Destroy()
+			end
+		end
 	end
 
-	local oldBackpack = backpack:FindFirstChild(template.Name)
-	if oldBackpack then
-		oldBackpack:Destroy()
+	for _, weaponId in ipairs(startingWeapons) do
+		local entry = WeaponCatalog.get(weaponId)
+		if entry and entry.toolName then
+			local toolTemplate = weaponsFolder:FindFirstChild(entry.toolName)
+			if toolTemplate and toolTemplate:IsA("Tool") then
+				local tool = toolTemplate:Clone()
+				tool.Activated:Connect(function()
+					onToolActivated(player, tool, entry)
+				end)
+				tool:GetAttributeChangedSignal("TestActivate"):Connect(function()
+					onToolActivated(player, tool, entry)
+				end)
+				tool.Parent = backpack
+			end
+		end
 	end
-	local oldChar = character:FindFirstChild(template.Name)
-	if oldChar then
-		oldChar:Destroy()
-	end
-
-	local sword = template:Clone()
-	setupSword(player, sword)
-	sword.Parent = backpack
 end
 
-local function onPlayerAdded(player: Player)
-	createLeaderstats(player)
-	player.CharacterAdded:Connect(function(character)
-		giveSword(player, character)
+local function setupPlayer(player: Player)
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if not leaderstats then
+		leaderstats = Instance.new("Folder")
+		leaderstats.Name = "leaderstats"
+		leaderstats.Parent = player
+	end
+
+	local killsStat = leaderstats:FindFirstChild(Config.STAT_KILLS)
+	if not killsStat then
+		killsStat = Instance.new("IntValue")
+		killsStat.Name = Config.STAT_KILLS
+		killsStat.Value = 0
+		killsStat.Parent = leaderstats
+	end
+
+	player.CharacterAdded:Connect(function(character: Model)
+		giveStartingWeapons(player, character)
 	end)
+
 	if player.Character then
-		giveSword(player, player.Character)
+		task.spawn(giveStartingWeapons, player, player.Character)
 	end
 end
 
-Players.PlayerAdded:Connect(onPlayerAdded)
 for _, player in ipairs(Players:GetPlayers()) do
-	onPlayerAdded(player)
+	task.spawn(setupPlayer, player)
 end
 
-Players.PlayerRemoving:Connect(function(player)
-	lastSwingTime[player.UserId] = nil
+Players.PlayerAdded:Connect(setupPlayer)
+
+Players.PlayerRemoving:Connect(function(player: Player)
+	lastAttackTimes[player] = nil
 end)

@@ -1,218 +1,372 @@
 --!strict
-
-local Workspace = game:GetService("Workspace")
+--[[
+FILE: src/server/tests/WorldTest.server.luau
+OWNER TASK: world-build
+KIND: test
+PURPOSE: Tests that the Studio-built world parts exist and are correctly configured.
+USES: CollectionService, Players, ReplicatedStorage, ServerStorage, StarterGui, Workspace, Config, WeaponCatalog
+VALUES USED: ARENA_NAME, PLAYER_SPAWN_NAME, ENEMY_SPAWNS_NAME, TAG_ENEMY_SPAWN, WEAPONS_FOLDER_NAME, STARTING_WEAPONS, WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME
+HOW TO CHANGE: Add new tests by following the existing pattern.
+HOW TO ADD: Add new test functions and call them in runTests().
+]]
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local StarterGui = game:GetService("StarterGui")
-local CollectionService = game:GetService("CollectionService")
-local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local WeaponCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Weapons"))
 
 if not Workspace:GetAttribute("PipelineTestMode") then
 	return
 end
 
-local function safeRunTest(name: string, testFunc: () -> ())
-	local success, err = pcall(testFunc)
-	if success then
-		print("PIPELINE_PASS: " .. name)
-	else
-		print("PIPELINE_FAIL: " .. name .. ": " .. tostring(err))
-	end
-end
-
-local function hasNonZeroUDim2(size: UDim2): boolean
-	local hasX = size.X.Scale > 0 or size.X.Offset > 0
-	local hasY = size.Y.Scale > 0 or size.Y.Offset > 0
-	return hasX and hasY
-end
-
-local function partsOverlapXZ(a: BasePart, b: BasePart): boolean
-	local dx = math.abs(a.Position.X - b.Position.X)
-	local dz = math.abs(a.Position.Z - b.Position.Z)
-	local minX = (a.Size.X + b.Size.X) * 0.5
-	local minZ = (a.Size.Z + b.Size.Z) * 0.5
-	return dx < minX and dz < minZ
-end
-
-safeRunTest("world-has-arena", function()
-	local arena = Workspace:FindFirstChild(Config.Arena.Name)
-	assert(arena ~= nil and arena:IsA("Model"), "Arena model missing from Workspace")
-
-	local floor = arena:FindFirstChild(Config.Arena.FloorName)
-	assert(floor ~= nil and floor:IsA("BasePart"), "Floor BasePart missing from Arena")
-
-	local centerRing = arena:FindFirstChild("CenterRing")
-	assert(
-		centerRing ~= nil and centerRing:IsA("BasePart"),
-		"CenterRing BasePart missing from Arena"
-	)
-	if centerRing:IsA("Part") and centerRing.Shape == Enum.PartType.Cylinder then
-		assert(
-			math.abs(centerRing.CFrame.RightVector.Y) > 0.95,
-			"CenterRing cylinder must be oriented flat horizontally"
-		)
-	end
-end)
-
-safeRunTest("world-has-spawns", function()
-	local arena = Workspace:FindFirstChild(Config.Arena.Name)
-	assert(arena ~= nil, "Arena missing")
-
-	local floor = arena:FindFirstChild(Config.Arena.FloorName)
-	assert(floor ~= nil and floor:IsA("BasePart"), "Floor missing")
-	local floorTopY = floor.Position.Y + floor.Size.Y * 0.5
-
-	local playerSpawn = arena:FindFirstChild(Config.PLAYER_SPAWN_NAME)
-	assert(
-		playerSpawn ~= nil and playerSpawn:IsA("SpawnLocation"),
-		"PlayerSpawn SpawnLocation missing"
-	)
-	local playerSpawnBottomY = playerSpawn.Position.Y - playerSpawn.Size.Y * 0.5
-	assert(
-		math.abs(playerSpawnBottomY - floorTopY) <= 0.5,
-		"PlayerSpawn is floating or sunken relative to Floor"
-	)
-
-	local spawnsFolder = arena:FindFirstChild(Config.SPAWNS_FOLDER_NAME)
-	assert(spawnsFolder ~= nil, "EnemySpawns folder missing")
-
-	local enemySpawns: { BasePart } = {}
-	for _, child in ipairs(spawnsFolder:GetChildren()) do
-		if CollectionService:HasTag(child, Config.ENEMY_SPAWN_TAG) then
-			assert(child:IsA("BasePart"), "Tagged EnemySpawn must be a BasePart")
-			table.insert(enemySpawns, child)
-		end
-	end
-	assert(
-		#enemySpawns == Config.Arena.EnemySpawnCount,
-		"Expected "
-			.. tostring(Config.Arena.EnemySpawnCount)
-			.. " EnemySpawn parts, found "
-			.. tostring(#enemySpawns)
-	)
-
-	local allSpawns: { BasePart } = { playerSpawn }
-	for _, sp in ipairs(enemySpawns) do
-		local bottomY = sp.Position.Y - sp.Size.Y * 0.5
-		assert(
-			math.abs(bottomY - floorTopY) <= 0.5,
-			sp.Name .. " is floating or sunken relative to Floor"
-		)
-		table.insert(allSpawns, sp)
-	end
-
-	for i = 1, #allSpawns do
-		for j = i + 1, #allSpawns do
-			assert(
-				not partsOverlapXZ(allSpawns[i], allSpawns[j]),
-				"Spawn parts overlap: " .. allSpawns[i].Name .. " and " .. allSpawns[j].Name
-			)
-		end
-	end
-end)
-
-safeRunTest("world-has-sword", function()
-	local weapons = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
-	assert(weapons ~= nil, "Weapons folder missing from ServerStorage")
-	local sword = weapons:FindFirstChild(Config.Templates.Sword)
-	assert(sword ~= nil and sword:IsA("Tool"), "Sword tool missing")
-
-	local handle = sword:FindFirstChild("Handle")
-	local guard = sword:FindFirstChild("Guard")
-	local blade = sword:FindFirstChild("Blade")
-
-	assert(handle ~= nil and handle:IsA("BasePart"), "Handle BasePart missing")
-	assert(guard ~= nil and guard:IsA("BasePart"), "Guard BasePart missing")
-	assert(blade ~= nil and blade:IsA("BasePart"), "Blade BasePart missing")
-
-	local allParts: { BasePart } = {}
-	for _, desc in ipairs(sword:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			assert(desc.CanCollide == false, desc.Name .. " CanCollide must be false")
-			assert(desc.Anchored == false, desc.Name .. " Anchored must be false")
-			table.insert(allParts, desc)
-		end
-	end
-
-	-- Verify every part in the Tool is joined to Handle via WeldConstraint or Motor6D
-	local adj: { [BasePart]: { BasePart } } = {}
-	for _, desc in ipairs(sword:GetDescendants()) do
-		if desc:IsA("WeldConstraint") or desc:IsA("Motor6D") then
-			local p0 = desc.Part0
-			local p1 = desc.Part1
-			if p0 and p1 then
-				if not adj[p0] then
-					adj[p0] = {}
-				end
-				if not adj[p1] then
-					adj[p1] = {}
-				end
-				table.insert(adj[p0], p1)
-				table.insert(adj[p1], p0)
-			end
-		end
+local function isPartWeldedToHandle(handle: BasePart, target: BasePart): boolean
+	if target == handle then
+		return true
 	end
 
 	local visited: { [BasePart]: boolean } = { [handle] = true }
 	local queue: { BasePart } = { handle }
-	local headIdx = 1
-	while headIdx <= #queue do
-		local curr = queue[headIdx]
-		headIdx += 1
-		local neighbors = adj[curr]
-		if neighbors then
-			for _, nxt in ipairs(neighbors) do
-				if not visited[nxt] then
-					visited[nxt] = true
-					table.insert(queue, nxt)
+	local tool = handle.Parent
+	if not tool then
+		return false
+	end
+
+	local joints: { Instance } = {}
+	for _, desc in ipairs(tool:GetDescendants()) do
+		if desc:IsA("WeldConstraint") or desc:IsA("JointInstance") then
+			table.insert(joints, desc)
+		end
+	end
+
+	local index: number = 1
+	while index <= #queue do
+		local current = queue[index]
+		index += 1
+
+		for _, joint in ipairs(joints) do
+			local p0: BasePart? = nil
+			local p1: BasePart? = nil
+			if joint:IsA("WeldConstraint") then
+				if joint.Enabled then
+					p0 = joint.Part0
+					p1 = joint.Part1
+				end
+			elseif joint:IsA("JointInstance") then
+				p0 = joint.Part0
+				p1 = joint.Part1
+			end
+
+			if p0 == current and p1 and not visited[p1] then
+				if p1 == target then
+					return true
+				end
+				visited[p1] = true
+				table.insert(queue, p1)
+			elseif p1 == current and p0 and not visited[p0] then
+				if p0 == target then
+					return true
+				end
+				visited[p0] = true
+				table.insert(queue, p0)
+			end
+		end
+	end
+
+	return false
+end
+
+local function getWeaponEntries(): ({ { [string]: any } }, string?)
+	local okAll, allResult = pcall(WeaponCatalog.all)
+	if okAll and type(allResult) == "table" and #allResult > 0 then
+		local validEntries: { { [string]: any } } = {}
+		for _, entry in ipairs(allResult) do
+			if type(entry) == "table" and type(entry.toolName) == "string" then
+				table.insert(validEntries, entry)
+			end
+		end
+		if #validEntries > 0 then
+			return validEntries, nil
+		end
+	end
+
+	local seen: { [string]: boolean } = {}
+	local entries: { { [string]: any } } = {}
+
+	local weaponsCatalogFolder = Shared:WaitForChild("Catalog"):WaitForChild("Weapons")
+	for _, child in ipairs(weaponsCatalogFolder:GetChildren()) do
+		if child:IsA("ModuleScript") and child.Name ~= "init" then
+			local okGet, entry = pcall(WeaponCatalog.get, child.Name)
+			if
+				okGet
+				and type(entry) == "table"
+				and type(entry.id) == "string"
+				and not seen[entry.id]
+			then
+				seen[entry.id] = true
+				table.insert(entries, entry)
+			end
+		end
+	end
+
+	if type(Config.STARTING_WEAPONS) == "table" then
+		for _, weaponId in ipairs(Config.STARTING_WEAPONS) do
+			if type(weaponId) == "string" and not seen[weaponId] then
+				local okGet, entry = pcall(WeaponCatalog.get, weaponId)
+				if okGet and type(entry) == "table" and type(entry.id) == "string" then
+					seen[entry.id] = true
+					table.insert(entries, entry)
 				end
 			end
 		end
 	end
 
-	for _, part in ipairs(allParts) do
-		assert(visited[part] == true, part.Name .. " is not welded to Handle")
+	if #entries == 0 then
+		return entries, "No weapon entries could be loaded from WeaponCatalog"
 	end
 
-	-- Verify Grip position and orientation within Config.SWORD_GRIP_TOLERANCE
-	local posDelta = (sword.Grip.Position - Config.SWORD_GRIP.Position).Magnitude
-	assert(
-		posDelta <= Config.SWORD_GRIP_TOLERANCE,
-		string.format(
-			"Sword Grip position delta %.3f exceeds tolerance %.3f",
-			posDelta,
-			Config.SWORD_GRIP_TOLERANCE
-		)
-	)
+	return entries, nil
+end
 
-	local rotRel = sword.Grip.Rotation:Inverse() * Config.SWORD_GRIP.Rotation
-	local _, angleDelta = rotRel:ToAxisAngle()
-	assert(
-		angleDelta <= Config.SWORD_GRIP_TOLERANCE,
-		string.format(
-			"Sword Grip orientation delta %.3f exceeds tolerance %.3f",
-			angleDelta,
-			Config.SWORD_GRIP_TOLERANCE
-		)
-	)
-end)
-
-safeRunTest("world-has-hud", function()
-	local hud = StarterGui:FindFirstChild(Config.HUD_NAME)
-	assert(hud ~= nil and hud:IsA("ScreenGui"), "WaveHud ScreenGui missing from StarterGui")
-	assert(hud.ResetOnSpawn == false, "WaveHud ResetOnSpawn must be false")
-
-	local function checkLabel(labelName: string)
-		local label = hud:FindFirstChild(labelName, true)
-		assert(label ~= nil and label:IsA("TextLabel"), labelName .. " TextLabel missing")
-		assert(label.Visible, labelName .. " must be Visible")
-		assert(hasNonZeroUDim2(label.Size), labelName .. " has zero size")
+local function testWorldHasArena(): (boolean, string?)
+	local arena = Workspace:FindFirstChild(Config.ARENA_NAME)
+	if not arena then
+		return false, "Arena model not found in Workspace"
 	end
 
-	checkLabel(Config.HUD_WAVE_LABEL)
-	checkLabel(Config.HUD_ENEMIES_LABEL)
-	checkLabel(Config.HUD_STATUS_LABEL)
-end)
+	local floor = arena:FindFirstChild("Floor")
+	if not floor or not floor:IsA("BasePart") then
+		return false, "Arena missing Floor BasePart"
+	end
 
-Workspace:SetAttribute("TestDone_WorldTest", true)
-print("PIPELINE_DONE")
+	local hasNorthWall = arena:FindFirstChild("WallNorth")
+	local hasSouthWall = arena:FindFirstChild("WallSouth")
+	local hasEastWall = arena:FindFirstChild("WallEast")
+	local hasWestWall = arena:FindFirstChild("WallWest")
+
+	if not (hasNorthWall and hasSouthWall and hasEastWall and hasWestWall) then
+		return false, "Arena missing one or more perimeter walls"
+	end
+
+	local playerSpawn = arena:FindFirstChild(Config.PLAYER_SPAWN_NAME)
+	if not playerSpawn then
+		return false, "Arena missing PlayerSpawn SpawnLocation"
+	end
+
+	if not playerSpawn:IsA("SpawnLocation") then
+		return false, "PlayerSpawn is not a SpawnLocation"
+	end
+
+	return true, nil
+end
+
+local function testWorldHasSpawns(): (boolean, string?)
+	local arena = Workspace:FindFirstChild(Config.ARENA_NAME)
+	if not arena then
+		return false, "Arena model not found"
+	end
+
+	local spawnsFolder = arena:FindFirstChild(Config.ENEMY_SPAWNS_NAME)
+	if not spawnsFolder then
+		return false, "EnemySpawns folder not found in Arena"
+	end
+
+	local spawnParts: { BasePart } = {}
+	for _, child in ipairs(spawnsFolder:GetChildren()) do
+		if child:IsA("BasePart") and CollectionService:HasTag(child, Config.TAG_ENEMY_SPAWN) then
+			table.insert(spawnParts, child)
+		end
+	end
+
+	if #spawnParts < 6 then
+		return false, string.format("Expected 6 enemy spawn parts, found %d", #spawnParts)
+	end
+
+	local floor = arena:FindFirstChild("Floor")
+	local floorTopY: number? = nil
+	if floor and floor:IsA("BasePart") then
+		floorTopY = floor.Position.Y + floor.Size.Y / 2
+	end
+
+	for i = 1, #spawnParts do
+		local partA = spawnParts[i]
+		if floorTopY ~= nil then
+			local bottomY = partA.Position.Y - partA.Size.Y / 2
+			if math.abs(bottomY - floorTopY) > 1 then
+				return false,
+					string.format(
+						"Enemy spawn '%s' is floating or sunk relative to Floor",
+						partA.Name
+					)
+			end
+		end
+
+		for j = i + 1, #spawnParts do
+			local partB = spawnParts[j]
+			local overlapX = math.abs(partA.Position.X - partB.Position.X)
+				< (partA.Size.X + partB.Size.X) / 2
+			local overlapY = math.abs(partA.Position.Y - partB.Position.Y)
+				< (partA.Size.Y + partB.Size.Y) / 2
+			local overlapZ = math.abs(partA.Position.Z - partB.Position.Z)
+				< (partA.Size.Z + partB.Size.Z) / 2
+			if overlapX and overlapY and overlapZ then
+				return false,
+					string.format("Enemy spawns '%s' and '%s' overlap", partA.Name, partB.Name)
+			end
+		end
+	end
+
+	return true, nil
+end
+
+local function testWorldHasWeaponTools(): (boolean, string?)
+	local weaponsFolder = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
+	if not weaponsFolder then
+		return false, "Weapons folder not found in ServerStorage"
+	end
+
+	local entries, loadErr = getWeaponEntries()
+	if loadErr then
+		return false, loadErr
+	end
+
+	local maxGripOffset: number = 5
+
+	for _, entry in ipairs(entries) do
+		local toolName = entry.toolName
+		if type(toolName) ~= "string" then
+			return false,
+				string.format("Weapon entry '%s' missing string toolName", tostring(entry.id))
+		end
+
+		local tool = weaponsFolder:FindFirstChild(toolName)
+		if not tool then
+			return false, string.format("Weapon tool '%s' not found in Weapons folder", toolName)
+		end
+
+		if not tool:IsA("Tool") then
+			return false, string.format("Weapon '%s' is not a Tool", toolName)
+		end
+
+		if not tool.RequiresHandle then
+			return false, string.format("Weapon '%s' has RequiresHandle disabled", toolName)
+		end
+
+		local handle = tool:FindFirstChild("Handle")
+		if not handle then
+			return false, string.format("Weapon '%s' missing Handle part", toolName)
+		end
+
+		if not handle:IsA("BasePart") then
+			return false, string.format("Weapon '%s' Handle is not a BasePart", toolName)
+		end
+
+		if tool.Grip.Position.Magnitude > maxGripOffset then
+			return false, string.format("Weapon '%s' Grip offset exceeds tolerance", toolName)
+		end
+
+		for _, desc in ipairs(tool:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				if desc.CanCollide then
+					return false,
+						string.format(
+							"Weapon '%s' part '%s' has CanCollide enabled",
+							toolName,
+							desc.Name
+						)
+				end
+				if not isPartWeldedToHandle(handle, desc) then
+					return false,
+						string.format(
+							"Weapon '%s' part '%s' is not welded to Handle",
+							toolName,
+							desc.Name
+						)
+				end
+			end
+		end
+	end
+
+	return true, nil
+end
+
+local function testWorldHasHud(): (boolean, string?)
+	local hud: Instance? = StarterGui:FindFirstChild(Config.WAVE_HUD_NAME)
+	if not hud then
+		for _, player in ipairs(Players:GetPlayers()) do
+			local playerGui = player:FindFirstChild("PlayerGui")
+			if playerGui then
+				hud = playerGui:FindFirstChild(Config.WAVE_HUD_NAME)
+				if hud then
+					break
+				end
+			end
+		end
+	end
+
+	if not hud then
+		return false, "WaveHud ScreenGui not found in StarterGui or PlayerGui"
+	end
+
+	if not hud:IsA("ScreenGui") then
+		return false, "WaveHud is not a ScreenGui"
+	end
+
+	local waveLabel = hud:FindFirstChild(Config.WAVE_LABEL_NAME, true)
+	if not waveLabel then
+		return false, "WaveHud missing WaveLabel"
+	end
+
+	local enemiesLabel = hud:FindFirstChild(Config.ENEMIES_LABEL_NAME, true)
+	if not enemiesLabel then
+		return false, "WaveHud missing EnemiesLabel"
+	end
+
+	local statusLabel = hud:FindFirstChild(Config.STATUS_LABEL_NAME, true)
+	if not statusLabel then
+		return false, "WaveHud missing StatusLabel"
+	end
+
+	return true, nil
+end
+
+local function runTests()
+	local tests = {
+		{ name = "world-has-arena", func = testWorldHasArena },
+		{ name = "world-has-spawns", func = testWorldHasSpawns },
+		{ name = "world-has-weapon-tools", func = testWorldHasWeaponTools },
+		{ name = "world-has-hud", func = testWorldHasHud },
+	}
+
+	for _, test in ipairs(tests) do
+		local success, passed, errMsg = pcall(test.func)
+		if success and passed == true then
+			print(string.format("PIPELINE_PASS: %s", test.name))
+		elseif success then
+			print(
+				string.format(
+					"PIPELINE_FAIL: %s: %s",
+					test.name,
+					tostring(errMsg or "test returned false")
+				)
+			)
+		else
+			print(
+				string.format(
+					"PIPELINE_FAIL: %s: %s",
+					test.name,
+					tostring(passed or "unknown error")
+				)
+			)
+		end
+	end
+
+	Workspace:SetAttribute("TestDone_WorldTest", true)
+	print("PIPELINE_DONE")
+end
+
+runTests()

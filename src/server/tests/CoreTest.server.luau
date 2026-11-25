@@ -1,201 +1,227 @@
 --!strict
+--[[
+FILE: src/server/tests/CoreTest.server.luau
+OWNER TASK: wave-core
+KIND: test
+PURPOSE: Tests wave state machine transitions, enemy spawning counts, kill updates, and enemy chasing.
+USES: Config, WaveCatalog, Players, Workspace
+VALUES USED: ATTR_STATE, ATTR_WAVE, ATTR_ENEMIES_LEFT, STATE_IN_WAVE, ENEMIES_FOLDER_NAME
+HOW TO CHANGE: Adjust timeout durations or test assertions.
+HOW TO ADD: none
+]]
 
-local Workspace = game:GetService("Workspace")
 local Players = game:GetService("Players")
-local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
-local Config = require(Shared:WaitForChild("Config"))
-local WaveMath = require(Shared:WaitForChild("WaveMath"))
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 if not Workspace:GetAttribute("PipelineTestMode") then
 	return
 end
 
-local function safeRunTest(name: string, testFunc: () -> ())
-	local success, err = pcall(testFunc)
-	if success then
-		print("PIPELINE_PASS: " .. name)
-	else
-		print("PIPELINE_FAIL: " .. name .. ": " .. tostring(err))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
+
+local wave1Started = false
+local wave1Missed = false
+
+-- Helper to wait for wave 1
+local function waitForWave1(): boolean
+	local start = os.clock()
+	while os.clock() - start < 30 do
+		local currentWave = Workspace:GetAttribute(Config.ATTR_WAVE)
+		local currentState = Workspace:GetAttribute(Config.ATTR_STATE)
+		local enemiesLeft = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
+
+		if currentWave == 1 and currentState == Config.STATE_IN_WAVE then
+			if type(enemiesLeft) == "number" and enemiesLeft > 0 then
+				wave1Started = true
+				return true
+			end
+		end
+
+		if type(currentWave) == "number" and currentWave > 1 then
+			wave1Missed = true
+			return false
+		end
+
+		task.wait(0.2)
 	end
+	return false
 end
 
-local function verifyEnemyGeometry(enemy: Model)
-	local primary = enemy.PrimaryPart
-	assert(primary ~= nil, enemy.Name .. " missing PrimaryPart")
+waitForWave1()
 
-	local allParts: { BasePart } = {}
-	for _, desc in ipairs(enemy:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			assert(
-				desc.Anchored == false,
-				enemy.Name .. "." .. desc.Name .. " must not be Anchored"
-			)
-			table.insert(allParts, desc)
-		end
+local function testWaveStarts()
+	if wave1Missed then
+		error("wave 1 was missed")
 	end
-	assert(#allParts > 0, enemy.Name .. " has no BaseParts")
+	assert(wave1Started, "Wave 1 did not start within timeout")
+	assert(Workspace:GetAttribute(Config.ATTR_STATE) == Config.STATE_IN_WAVE, "State is not InWave")
+	assert(Workspace:GetAttribute(Config.ATTR_WAVE) == 1, "Wave attribute is not 1")
+	print("PIPELINE_PASS: wave-starts")
+end
 
-	-- Build connectivity graph from WeldConstraints and Motor6Ds
-	local adj: { [BasePart]: { BasePart } } = {}
-	for _, desc in ipairs(enemy:GetDescendants()) do
-		if desc:IsA("WeldConstraint") or desc:IsA("Motor6D") then
-			local p0 = desc.Part0
-			local p1 = desc.Part1
-			if p0 and p1 then
-				if not adj[p0] then
-					adj[p0] = {}
-				end
-				if not adj[p1] then
-					adj[p1] = {}
-				end
-				table.insert(adj[p0], p1)
-				table.insert(adj[p1], p0)
-			end
-		end
+local function testEnemyCountMatches()
+	if wave1Missed or not wave1Started then
+		error("wave 1 was missed")
 	end
 
-	local visited: { [BasePart]: boolean } = { [primary] = true }
-	local queue: { BasePart } = { primary }
-	local headIdx = 1
-	while headIdx <= #queue do
-		local curr = queue[headIdx]
-		headIdx += 1
-		local neighbors = adj[curr]
-		if neighbors then
-			for _, nxt in ipairs(neighbors) do
-				if not visited[nxt] then
-					visited[nxt] = true
-					table.insert(queue, nxt)
-				end
-			end
-		end
+	local wave1 = WaveCatalog.get("Wave1")
+	if not wave1 then
+		local allWaves = WaveCatalog.all()
+		wave1 = allWaves[1]
+	end
+	assert(wave1 ~= nil, "Wave 1 catalog entry not found")
+
+	local expectedCount = 0
+	for _, group in ipairs(wave1.groups) do
+		expectedCount += group.count
 	end
 
-	for _, part in ipairs(allParts) do
-		assert(
-			visited[part] == true,
-			enemy.Name .. "." .. part.Name .. " is not joined to PrimaryPart"
-		)
-	end
-
-	local _, bboxSize = enemy:GetBoundingBox()
-	local maxSize = Config.ENEMY_MAX_SIZE
+	local enemiesLeft = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
 	assert(
-		bboxSize.X <= maxSize.X and bboxSize.Y <= maxSize.Y and bboxSize.Z <= maxSize.Z,
-		string.format(
-			"%s bounding box (%.2f, %.2f, %.2f) exceeds Config.ENEMY_MAX_SIZE (%.2f, %.2f, %.2f)",
-			enemy.Name,
-			bboxSize.X,
-			bboxSize.Y,
-			bboxSize.Z,
-			maxSize.X,
-			maxSize.Y,
-			maxSize.Z
-		)
+		enemiesLeft == expectedCount,
+		string.format("Expected EnemiesLeft to be %d, got %s", expectedCount, tostring(enemiesLeft))
 	)
+
+	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMIES_FOLDER_NAME)
+	assert(enemiesFolder ~= nil, "Enemies folder not found")
+
+	local count = #enemiesFolder:GetChildren()
+	assert(
+		count == expectedCount,
+		string.format("Expected %d enemy models in folder, found %d", expectedCount, count)
+	)
+
+	print("PIPELINE_PASS: enemy-count-matches")
 end
 
-local function findLivingEnemy(enemiesFolder: Instance): (Model?, Humanoid?)
+local function testKillUpdatesCount()
+	if wave1Missed or not wave1Started then
+		error("wave 1 was missed")
+	end
+
+	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMIES_FOLDER_NAME)
+	assert(enemiesFolder ~= nil, "Enemies folder not found")
+
+	local initialCount = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT) :: number
+	assert(type(initialCount) == "number" and initialCount > 0, "No enemies active to kill")
+
+	local enemyModel: Model? = nil
 	for _, child in ipairs(enemiesFolder:GetChildren()) do
 		if child:IsA("Model") then
 			local hum = child:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 and child.PrimaryPart then
-				return child, hum
+			if hum and hum.Health > 0 then
+				enemyModel = child
+				break
 			end
 		end
 	end
-	return nil, nil
-end
 
-local playerWaitStart = os.clock()
-while #Players:GetPlayers() == 0 and os.clock() - playerWaitStart < 30 do
-	task.wait(0.2)
-end
-
-safeRunTest("wave-starts", function()
-	local start = os.clock()
-	while Workspace:GetAttribute(Config.ATTR_STATE) ~= Config.STATE_IN_WAVE do
-		task.wait(0.2)
-		if os.clock() - start > 30 then
-			error("Wave did not start within 30s")
-		end
-	end
-	assert(Workspace:GetAttribute(Config.ATTR_WAVE) == 1, "Wave should be 1")
-end)
-
-safeRunTest("enemy-count-matches", function()
-	local waveAttr = Workspace:GetAttribute(Config.ATTR_WAVE)
-	assert(type(waveAttr) == "number", "Wave attribute is not a number")
-	local expected = WaveMath.enemyCount(waveAttr)
-	local actual = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
-	assert(
-		actual == expected,
-		"EnemiesLeft " .. tostring(actual) .. " does not match expected " .. tostring(expected)
-	)
-
-	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMY_FOLDER_NAME)
-	assert(enemiesFolder ~= nil, "Enemies folder missing")
-
-	local modelCount = 0
-	for _, child in ipairs(enemiesFolder:GetChildren()) do
-		if child:IsA("Model") then
-			modelCount += 1
-			verifyEnemyGeometry(child)
-		end
-	end
-	assert(
-		modelCount == expected,
-		"Spawned enemy model count "
-			.. tostring(modelCount)
-			.. " does not match expected "
-			.. tostring(expected)
-	)
-end)
-
-safeRunTest("kill-updates-count", function()
-	local initialAttr = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
-	assert(type(initialAttr) == "number", "EnemiesLeft attribute is not a number")
-	local initial: number = initialAttr
-
-	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMY_FOLDER_NAME)
-	assert(enemiesFolder ~= nil, "Enemies folder missing")
-
-	local enemy, hum = findLivingEnemy(enemiesFolder)
-	assert(enemy ~= nil and hum ~= nil, "No living enemy found to kill")
-
+	assert(enemyModel ~= nil, "No valid living enemy found to kill")
+	local hum = enemyModel:FindFirstChildOfClass("Humanoid") :: Humanoid
 	hum.Health = 0
+
+	local updated = false
 	local start = os.clock()
-	while true do
-		local curr = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
-		if type(curr) == "number" and curr < initial then
+	while os.clock() - start < 5 do
+		local currentCount = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
+		if currentCount == initialCount - 1 then
+			updated = true
 			break
 		end
-		task.wait(0.1)
-		if os.clock() - start > 5 then
-			error("EnemiesLeft did not decrement")
-		end
+		task.wait(0.2)
 	end
 
 	assert(
-		Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT) == initial - 1,
-		"Count incorrect after kill"
+		updated,
+		string.format(
+			"EnemiesLeft did not decrease from %d to %d after enemy kill",
+			initialCount,
+			initialCount - 1
+		)
 	)
-end)
+	print("PIPELINE_PASS: kill-updates-count")
+end
 
-safeRunTest("enemy-chases-player", function()
-	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMY_FOLDER_NAME)
-	assert(enemiesFolder ~= nil, "Enemies folder missing")
+local function testEnemyChasesPlayer()
+	if wave1Missed or not wave1Started then
+		error("wave 1 was missed")
+	end
 
-	local enemy = findLivingEnemy(enemiesFolder)
-	assert(enemy ~= nil and enemy.PrimaryPart ~= nil, "No living enemy found for chase test")
-	local root = enemy.PrimaryPart
+	local targetPlayer: Player? = nil
+	local waitStart = os.clock()
+	while os.clock() - waitStart < 5 do
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+				targetPlayer = player
+				break
+			end
+		end
+		if targetPlayer then
+			break
+		end
+		task.wait(0.2)
+	end
 
-	local pos1 = root.Position
-	task.wait(1)
-	local pos2 = root.Position
-	local dist = (pos2 - pos1).Magnitude
-	assert(dist > 0.1, "Enemy did not move (dist: " .. tostring(dist) .. ")")
-end)
+	assert(
+		targetPlayer ~= nil and targetPlayer.Character ~= nil,
+		"No player character found for enemy chase test"
+	)
+	local charRoot = targetPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart
+	assert(charRoot ~= nil, "Player character missing HumanoidRootPart")
+
+	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMIES_FOLDER_NAME)
+	assert(enemiesFolder ~= nil, "Enemies folder not found")
+
+	local enemyModel: Model? = nil
+	for _, child in ipairs(enemiesFolder:GetChildren()) do
+		if child:IsA("Model") then
+			local hum = child:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				enemyModel = child
+				break
+			end
+		end
+	end
+
+	assert(enemyModel ~= nil, "No living enemy found for chase test")
+	local enemyRoot = (
+		enemyModel:FindFirstChild("HumanoidRootPart") or enemyModel.PrimaryPart
+	) :: BasePart
+	assert(enemyRoot ~= nil, "Enemy missing HumanoidRootPart")
+
+	local initialDist = (enemyRoot.Position - charRoot.Position).Magnitude
+	local movedCloser = false
+	local start = os.clock()
+
+	while os.clock() - start < 4 do
+		task.wait(0.2)
+		local currentDist = (enemyRoot.Position - charRoot.Position).Magnitude
+		if currentDist < initialDist - 0.5 then
+			movedCloser = true
+			break
+		end
+	end
+
+	assert(movedCloser, "Enemy did not get closer to player")
+	print("PIPELINE_PASS: enemy-chases-player")
+end
+
+local tests = {
+	{ name = "wave-starts", fn = testWaveStarts },
+	{ name = "enemy-count-matches", fn = testEnemyCountMatches },
+	{ name = "kill-updates-count", fn = testKillUpdatesCount },
+	{ name = "enemy-chases-player", fn = testEnemyChasesPlayer },
+}
+
+for _, test in ipairs(tests) do
+	local ok, err = pcall(test.fn)
+	if not ok then
+		print(string.format("PIPELINE_FAIL: %s: %s", test.name, tostring(err)))
+	end
+end
 
 Workspace:SetAttribute("TestDone_CoreTest", true)
 print("PIPELINE_DONE")

@@ -1,149 +1,223 @@
 --!strict
-local Workspace = game:GetService("Workspace")
+--[[
+FILE: src/server/tests/FullRunTest.server.luau
+OWNER TASK: full-run
+KIND: test
+PURPOSE: End-to-end full game test covering winning the game, auto-restarting, and losing when all players die.
+USES: Config, WaveCatalog, Players, Workspace, ServerScriptService
+VALUES USED: ATTR_STATE, ATTR_WAVE, ATTR_ENEMIES_LEFT, STATE_WAITING, STATE_IN_WAVE, STATE_INTERMISSION, STATE_WON, STATE_LOST, ENEMIES_FOLDER_NAME, RESTART_SECONDS, FIRST_WAVE_DELAY
+HOW TO CHANGE: Adjust state waiting timeouts or test step assertions.
+HOW TO ADD: N/A
+]]
+
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
+local Workspace = game:GetService("Workspace")
 
 if not Workspace:GetAttribute("PipelineTestMode") then
 	return
 end
 
-local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
 
-local function safeRunTest(name: string, testFunc: () -> ())
-	local success, err = pcall(testFunc)
-	if success then
-		print("PIPELINE_PASS: " .. name)
-	else
-		print("PIPELINE_FAIL: " .. name .. ": " .. tostring(err))
+-- Initial wait: wait for a player and for other test scripts (max 60 s total)
+local startWait = os.clock()
+while os.clock() - startWait < 60 do
+	local playerOk = #Players:GetPlayers() > 0
+	local otherTestsDone = true
+
+	local otherTests = {
+		"WorldTest",
+		"TemplateTest",
+		"EnemyFactoryTest",
+		"VariantEnemyTest",
+		"CoreTest",
+		"CombatTest",
+	}
+
+	for _, name in ipairs(otherTests) do
+		if ServerScriptService:FindFirstChild(name, true) then
+			if not Workspace:GetAttribute("TestDone_" .. name) then
+				otherTestsDone = false
+				break
+			end
+		end
 	end
+
+	if playerOk and otherTestsDone then
+		break
+	end
+
+	task.wait(0.5)
 end
 
--- Wait for player and other required tests
-local function waitForPrerequisites()
+local function testGameReachesWon()
+	local sawIntermission = false
+	local maxWaveSeen = 0
 	local start = os.clock()
-	while #Players:GetPlayers() == 0 and os.clock() - start < 60 do
-		task.wait(1)
-	end
 
-	local testScripts = { "WorldTest", "CoreTest", "CombatTest" }
-	for _, scriptName in ipairs(testScripts) do
-		local scriptPath = ServerScriptService:FindFirstChild("Server", true)
-		if scriptPath then
-			local testsFolder = scriptPath:FindFirstChild("tests")
-			if testsFolder and testsFolder:FindFirstChild(scriptName) then
-				local attrName = "TestDone_" .. scriptName
-				while not Workspace:GetAttribute(attrName) and os.clock() - start < 60 do
-					task.wait(0.5)
+	while os.clock() - start < 90 do
+		local currentState = Workspace:GetAttribute(Config.ATTR_STATE)
+		local currentWave = Workspace:GetAttribute(Config.ATTR_WAVE)
+		if type(currentWave) == "number" and currentWave > maxWaveSeen then
+			maxWaveSeen = currentWave
+		end
+
+		if currentState == Config.STATE_INTERMISSION then
+			sawIntermission = true
+		elseif currentState == Config.STATE_WON then
+			break
+		end
+
+		local enemiesFolder = Workspace:FindFirstChild(Config.ENEMIES_FOLDER_NAME)
+		if enemiesFolder then
+			for _, child in ipairs(enemiesFolder:GetChildren()) do
+				if child:IsA("Model") then
+					local hum = child:FindFirstChildOfClass("Humanoid")
+					if hum and hum.Health > 0 then
+						hum.Health = 0
+					end
 				end
 			end
-		end
-	end
-end
-
-waitForPrerequisites()
-
-local function killAllEnemies()
-	local enemiesFolder = Workspace:FindFirstChild(Config.ENEMY_FOLDER_NAME)
-	if enemiesFolder then
-		for _, enemy in ipairs(enemiesFolder:GetChildren()) do
-			local hum = enemy:FindFirstChild("Humanoid") :: Humanoid?
-			if hum and hum.Health > 0 then
-				hum.Health = 0
-			end
-		end
-	end
-end
-
-local function killAllPlayers()
-	for _, player in ipairs(Players:GetPlayers()) do
-		local char = player.Character
-		if char then
-			local hum = char:FindFirstChild("Humanoid") :: Humanoid?
-			if hum then
-				hum.Health = 0
-			end
-		end
-	end
-end
-
-safeRunTest("game-reaches-won", function()
-	local intermissionSeen = false
-	local startTime = os.clock()
-
-	while os.clock() - startTime < 90 do
-		local state = Workspace:GetAttribute(Config.ATTR_STATE)
-		local wave = Workspace:GetAttribute(Config.ATTR_WAVE)
-
-		if state == Config.STATE_WON then
-			assert(wave == Config.TOTAL_WAVES, "Should be at max waves on win")
-			assert(intermissionSeen, "Should have seen intermission between waves")
-			return
-		end
-
-		if state == Config.STATE_INTERMISSION then
-			intermissionSeen = true
-		end
-
-		if state == Config.STATE_IN_WAVE then
-			killAllEnemies()
 		end
 
 		task.wait(0.3)
 	end
 
-	error("Timed out waiting for STATE_WON")
-end)
+	local finalState = Workspace:GetAttribute(Config.ATTR_STATE)
+	assert(
+		finalState == Config.STATE_WON,
+		string.format("Expected State '%s', got '%s'", Config.STATE_WON, tostring(finalState))
+	)
 
-safeRunTest("game-restarts", function()
-	-- After Won, it should go to Waiting (Wave 0) then back to InWave (Wave 1)
-	local seenWaiting = false
-	local startTime = os.clock()
+	local totalWaves = WaveCatalog.count()
+	assert(
+		maxWaveSeen == totalWaves,
+		string.format("Expected max wave %d, got %d", totalWaves, maxWaveSeen)
+	)
 
-	while os.clock() - startTime < 30 do
-		local state = Workspace:GetAttribute(Config.ATTR_STATE)
-		local wave = Workspace:GetAttribute(Config.ATTR_WAVE)
+	assert(sawIntermission, "Intermission state was not seen during progression")
 
-		if state == Config.STATE_WAITING and wave == 0 then
-			seenWaiting = true
+	print("PIPELINE_PASS: game-reaches-won")
+end
+
+local function testGameRestarts()
+	local restartTimeout = (Config.RESTART_SECONDS or 4) + 6
+	local startRestart = os.clock()
+	local reachedWaiting = false
+
+	while os.clock() - startRestart < restartTimeout do
+		local currentState = Workspace:GetAttribute(Config.ATTR_STATE)
+		local currentWave = Workspace:GetAttribute(Config.ATTR_WAVE)
+
+		if currentState == Config.STATE_WAITING and currentWave == 0 then
+			reachedWaiting = true
+			break
 		end
-
-		if seenWaiting and state == Config.STATE_IN_WAVE and wave == 1 then
-			return
-		end
-
-		task.wait(0.5)
+		task.wait(0.2)
 	end
 
-	error("Game did not restart properly to Wave 1")
-end)
+	assert(
+		reachedWaiting,
+		string.format(
+			"Game did not return to Waiting with Wave 0 within %f seconds after Won",
+			restartTimeout
+		)
+	)
 
-safeRunTest("game-reaches-lost", function()
-	-- Wait for InWave then kill players
-	local startTime = os.clock()
-	local killedPlayers = false
+	local firstWaveTimeout = (Config.FIRST_WAVE_DELAY or 2) + 8
+	local startFirstWave = os.clock()
+	local reachedInWave = false
 
-	while os.clock() - startTime < 30 do
-		local state = Workspace:GetAttribute(Config.ATTR_STATE)
+	while os.clock() - startFirstWave < firstWaveTimeout do
+		local currentState = Workspace:GetAttribute(Config.ATTR_STATE)
+		if currentState == Config.STATE_IN_WAVE then
+			reachedInWave = true
+			break
+		end
+		task.wait(0.2)
+	end
 
-		if state == Config.STATE_IN_WAVE then
-			if not killedPlayers then
-				killAllPlayers()
-				killedPlayers = true
+	assert(
+		reachedInWave,
+		string.format(
+			"Game did not transition to InWave within %f seconds after Waiting",
+			firstWaveTimeout
+		)
+	)
+
+	print("PIPELINE_PASS: game-restarts")
+end
+
+local function testGameReachesLost()
+	-- Ensure we are in InWave state before proceeding
+	local startWaveWait = os.clock()
+	while os.clock() - startWaveWait < 10 do
+		if Workspace:GetAttribute(Config.ATTR_STATE) == Config.STATE_IN_WAVE then
+			break
+		end
+		task.wait(0.2)
+	end
+
+	assert(
+		Workspace:GetAttribute(Config.ATTR_STATE) == Config.STATE_IN_WAVE,
+		"State is not InWave before testing game-reaches-lost"
+	)
+
+	-- Kill all living players
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		if char then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				hum.Health = 0
 			end
 		end
-
-		if state == Config.STATE_LOST then
-			local enemiesLeft = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
-			assert(enemiesLeft == 0, "Enemies should be cleaned up on loss")
-			return
-		end
-
-		task.wait(0.5)
 	end
 
-	error("Game did not reach STATE_LOST")
-end)
+	-- Check for Lost state within 6 s
+	local startLost = os.clock()
+	local reachedLost = false
+
+	while os.clock() - startLost < 6 do
+		local state = Workspace:GetAttribute(Config.ATTR_STATE)
+		local enemiesLeft = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
+
+		if state == Config.STATE_LOST and enemiesLeft == 0 then
+			reachedLost = true
+			break
+		end
+		task.wait(0.2)
+	end
+
+	assert(
+		reachedLost,
+		string.format(
+			"Expected State '%s' and EnemiesLeft 0 within 6 s, got State '%s' and EnemiesLeft %s",
+			Config.STATE_LOST,
+			tostring(Workspace:GetAttribute(Config.ATTR_STATE)),
+			tostring(Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT))
+		)
+	)
+
+	print("PIPELINE_PASS: game-reaches-lost")
+end
+
+local tests = {
+	{ name = "game-reaches-won", fn = testGameReachesWon },
+	{ name = "game-restarts", fn = testGameRestarts },
+	{ name = "game-reaches-lost", fn = testGameReachesLost },
+}
+
+for _, test in ipairs(tests) do
+	local ok, err = pcall(test.fn)
+	if not ok then
+		print(string.format("PIPELINE_FAIL: %s: %s", test.name, tostring(err)))
+	end
+end
 
 Workspace:SetAttribute("TestDone_FullRunTest", true)
 print("PIPELINE_DONE")

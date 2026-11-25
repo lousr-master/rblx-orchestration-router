@@ -1,75 +1,102 @@
 --!strict
-
-local Players = game:GetService("Players")
+--[[
+FILE: src/client/WaveHud.client.luau
+OWNER TASK: wave-hud
+KIND: core
+PURPOSE: Displays wave, enemies, and status on the HUD client.
+USES: Config, WaveCatalog
+VALUES USED: WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME, TEXT_WAITING, TEXT_IN_WAVE, TEXT_INTERMISSION, TEXT_WON, TEXT_LOST, WAVE_LABEL_FORMAT, ENEMIES_LABEL_FORMAT, ATTR_WAVE, ATTR_ENEMIES_LEFT, ATTR_STATE, STATE_WAITING, STATE_IN_WAVE, STATE_INTERMISSION, STATE_WON, STATE_LOST
+HOW TO CHANGE: Edit Config files to change texts, formats, or state strings.
+HOW TO ADD: Add new state texts/formats to Config.
+]]
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
+local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
 
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
-local hudGui: Instance? = playerGui:FindFirstChild(Config.HUD_NAME)
-	or playerGui:WaitForChild(Config.HUD_NAME, 15)
+-- Wait up to 15 s for the HUD to exist in PlayerGui
+local playerGui = Players.LocalPlayer:FindFirstChild("PlayerGui")
+if not playerGui then
+	playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
+end
 
-local function updateHud()
-	if not hudGui or not hudGui.Parent then
-		return
-	end
+local hud: ScreenGui
+local timeout: number = tick() + 15
+repeat
+	task.wait()
+	hud = playerGui:FindFirstChild(Config.WAVE_HUD_NAME)
+until hud ~= nil or tick() > timeout
 
-	local waveLabel = hudGui:FindFirstChild(Config.HUD_WAVE_LABEL, true) :: TextLabel?
-	local enemiesLabel = hudGui:FindFirstChild(Config.HUD_ENEMIES_LABEL, true) :: TextLabel?
-	local statusLabel = hudGui:FindFirstChild(Config.HUD_STATUS_LABEL, true) :: TextLabel?
+if not hud then
+	warn(string.format("WaveHud: Could not find HUD '%s' after 15 seconds", Config.WAVE_HUD_NAME))
+	return
+end
 
-	local wave = Workspace:GetAttribute(Config.ATTR_WAVE)
-	local enemiesLeft = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
-	local state = Workspace:GetAttribute(Config.ATTR_STATE)
+-- Get label references safely; use FindFirstChild to avoid infinite yield
+local waveLabel: TextLabel = hud:FindFirstChild(Config.WAVE_LABEL_NAME)
+local enemiesLabel: TextLabel = hud:FindFirstChild(Config.ENEMIES_LABEL_NAME)
+local statusLabel: TextLabel = hud:FindFirstChild(Config.STATUS_LABEL_NAME)
 
-	local waveNum = if type(wave) == "number" then wave else 0
-	local enemiesNum = if type(enemiesLeft) == "number" then enemiesLeft else 0
-	local stateStr = if type(state) == "string" then state else Config.STATE_WAITING
+-- Update the HUD based on current Workspace attributes
+local function updateHUD()
+	-- Read current wave number from Workspace attribute
+	local waveAttribute = game.Workspace:GetAttribute(Config.ATTR_WAVE)
+	local waveNumber: number = if waveAttribute ~= nil then tonumber(waveAttribute) else 0
 
+	-- Get total wave count from catalog
+	local totalWaves: number = WaveCatalog.count()
+
+	-- Update WaveLabel: 'Wave N / T' (N from attribute, '-' when 0; T from catalog count)
 	if waveLabel then
-		if waveNum <= 0 then
-			waveLabel.Text = "Wave - / " .. tostring(Config.TOTAL_WAVES)
+		if waveNumber == 0 then
+			waveLabel.Text = "- / " .. totalWaves
 		else
-			waveLabel.Text = "Wave " .. tostring(waveNum) .. " / " .. tostring(Config.TOTAL_WAVES)
+			waveLabel.Text = string.format(Config.WAVE_LABEL_FORMAT, waveNumber)
+				.. " / "
+				.. totalWaves
 		end
 	end
 
+	-- Update EnemiesLabel: 'Enemies: N' from EnemiesLeft attribute
 	if enemiesLabel then
-		enemiesLabel.Text = "Enemies: " .. tostring(enemiesNum)
+		local enemiesAttr = game.Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
+		local enemiesLeft: number = if enemiesAttr ~= nil then tonumber(enemiesAttr) else 0
+		enemiesLabel.Text = string.format(Config.ENEMIES_LABEL_FORMAT, enemiesLeft)
 	end
 
+	-- Update StatusLabel based on game state
 	if statusLabel then
-		if stateStr == Config.STATE_WAITING then
-			statusLabel.Text = "Get ready"
-		elseif stateStr == Config.STATE_IN_WAVE then
-			statusLabel.Text = "Fight!"
-		elseif stateStr == Config.STATE_INTERMISSION then
-			statusLabel.Text = "Next wave soon"
-		elseif stateStr == Config.STATE_WON then
-			statusLabel.Text = "You win!"
-		elseif stateStr == Config.STATE_LOST then
-			statusLabel.Text = "You lost"
+		local state: string = game.Workspace:GetAttribute(Config.ATTR_STATE) or Config.STATE_WAITING
+		local statusText: string
+
+		if state == Config.STATE_IN_WAVE then
+			statusText = Config.TEXT_IN_WAVE
+		elseif state == Config.STATE_INTERMISSION then
+			statusText = Config.TEXT_INTERMISSION
+		elseif state == Config.STATE_WON then
+			statusText = Config.TEXT_WON
+		elseif state == Config.STATE_LOST then
+			statusText = Config.TEXT_LOST
 		else
-			statusLabel.Text = stateStr
+			statusText = Config.TEXT_WAITING
 		end
+
+		statusLabel.Text = statusText
 	end
 end
 
--- Hook up attribute change signals on Workspace
-Workspace:GetAttributeChangedSignal(Config.ATTR_WAVE):Connect(updateHud)
-Workspace:GetAttributeChangedSignal(Config.ATTR_ENEMIES_LEFT):Connect(updateHud)
-Workspace:GetAttributeChangedSignal(Config.ATTR_STATE):Connect(updateHud)
+-- Initial update at script start (only if labels exist)
+if waveLabel and enemiesLabel and statusLabel then
+	updateHUD()
+end
 
--- Hook up ChildAdded on PlayerGui in case the ScreenGui is replaced
-playerGui.ChildAdded:Connect(function(child)
-	if child.Name == Config.HUD_NAME then
-		hudGui = child
-		updateHud()
+-- Connect to attribute changed signals for live updates
+local attributeSignals = { Config.ATTR_WAVE, Config.ATTR_ENEMIES_LEFT, Config.ATTR_STATE }
+for _, attrName in ipairs(attributeSignals) do
+	local signal = game.Workspace:GetAttributeChangedSignal(attrName)
+	if signal then
+		signal:Connect(updateHUD)
 	end
-end)
-
--- Initial update
-updateHud()
+end

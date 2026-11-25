@@ -1,29 +1,156 @@
 {
-  "_note": "Wave Survival (visual + gameplay polish + PipelineTestMode test gating).",
   "tasks": [
     {
-      "id": "wave-config",
-      "title": "Shared constants, wave math, and Studio template guide",
-      "model": "coder-strong",
-      "description": "Write three files. 1. src/shared/Config.luau: preserve EVERY existing key name used by WaveHud and FullRunTest, and expand Config into clearly commented, user-editable sections covering: (a) Gameplay & Wave Scaling, (b) Enemies (scaling, colors, torso/head/limb sizes, spawn offset spacing, ENEMY_MAX_SIZE, ENEMY_TEMPLATE_FOLDER), (c) Weapons/Sword (damage, range, cooldown, SWORD_GRIP CFrame angled so the blade points forward in-hand, SWORD_GRIP_TOLERANCE, hit flash color/time, spark count/size/color/duration), (d) Arena & Lighting (floor/wall/pillar/center-ring/spawn colors & dimensions, spawn radius, Lighting settings), (e) HUD (panel size/position/colors/transparency, label font/colors, status strings), and (f) Animations & Feel (sword windup/slash/return timings & angles, slash arc size/color/duration, enemy walk stride speed/angle, attack lunge duration/angle, death fade/corpse lifetime). Keep `export type Config = typeof(Config)`. 2. src/shared/WaveMath.luau: wave scaling formulas using Config (`wave < 1` treated as 1). 3. src/shared/HOW_TO_EDIT_TEMPLATES.luau: a valid `--!strict` ModuleScript returning `{}` whose top `--[[ ... ]]` comment explains clearly in Studio how to tune Config.luau, swap a custom Enemy model in ServerStorage.Enemies.Enemy, redesign ServerStorage.Weapons.Sword, and customize StarterGui.WaveHud.",
+      "id": "config",
+      "title": "Config folder (values)",
+      "model": "coder-light",
+      "description": "Write the four Config files listed in CONTRACT.md. Shared.luau: all shared names (instances, tags, attributes, state strings, the Kills stat name, the EnemyId attribute name, the HUD and label names). Define exactly every name listed under 'Config names (exact)' in CONTRACT.md (Shared, Wave and Combat files as listed there), with exactly those spellings, and no other task may need a name that is missing. Wave.luau: FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS with the defaults from SPEC.md. Combat.luau: STARTING_WEAPONS (a list of weapon entry ids, default Sword and Whirl). Wave.luau also holds the HUD texts (the label formats and one text for each state: Get ready, Fight!, Next wave soon, You win!, You lost). init.luau: merge every other ModuleScript in its own folder automatically (loop over script:GetChildren(); never list the files by name; a new Config file needs no edit here); header KIND core; if two files define the same name, print an error that names both files. Every field has a comment: meaning, unit, normal range. Mark each field with -- EDIT:.",
       "outputs": [
-        "src/shared/Config.luau",
-        "src/shared/WaveMath.luau",
-        "src/shared/HOW_TO_EDIT_TEMPLATES.luau"
+        "src/shared/Config/init.luau",
+        "src/shared/Config/Shared.luau",
+        "src/shared/Config/Wave.luau",
+        "src/shared/Config/Combat.luau"
       ],
       "depends_on": []
     },
     {
-      "id": "world-build",
-      "title": "Styled Studio world, multi-part Sword, visible HUD, and WorldTest",
+      "id": "catalog-enemies",
+      "title": "Enemies catalog",
+      "model": "coder-light",
+      "description": "Write the loader (init.luau) and the two enemy entries. The loader reads every other ModuleScript in its own folder automatically (script:GetChildren()); never list entries by name, so adding an entry means adding one file. The loader's header KIND is core. Loader: get(id), all() in a fixed order, validation of every entry (required fields, number types, variant id is a string, health above 0, speed 0 or above: a speed of 0 means the enemy stands still); a bad entry prints one message with file and field and is skipped. Entries are data only. Chaser: variant Chase, defaults from SPEC.md. Shooter: variant Shoot, stands still, defaults chosen by you and commented (range, projectile speed, projectile damage, cooldown, lifetime). Both have style fields (size, colors) for the default look. Mark editable values with -- EDIT:.",
+      "outputs": [
+        "src/shared/Catalog/Enemies/init.luau",
+        "src/shared/Catalog/Enemies/Chaser.luau",
+        "src/shared/Catalog/Enemies/Shooter.luau"
+      ],
+      "depends_on": [
+        "config"
+      ]
+    },
+    {
+      "id": "catalog-weapons",
+      "title": "Weapons catalog",
+      "model": "coder-light",
+      "description": "Write the loader (init.luau) and two weapon entries. The loader reads every other ModuleScript in its own folder automatically (script:GetChildren()); never list entries by name, so adding an entry means adding one file. The loader's header KIND is core. Loader: get(id), all(), validation of every entry (required fields, damage, range and cooldown above 0, toolName is a string); a bad entry prints one message with file and field and is skipped. Sword: toolName Sword, variant FrontArc, defaults from SPEC.md. Whirl: toolName Whirl, variant Spin, damage 20, range 10, cooldown 1. Entries are data only. Mark editable values with -- EDIT:.",
+      "outputs": [
+        "src/shared/Catalog/Weapons/init.luau",
+        "src/shared/Catalog/Weapons/Sword.luau",
+        "src/shared/Catalog/Weapons/Whirl.luau"
+      ],
+      "depends_on": [
+        "config"
+      ]
+    },
+    {
+      "id": "catalog-waves",
+      "title": "Waves catalog",
+      "model": "coder-light",
+      "description": "Write the loader (init.luau) and three wave entries with the defaults from SPEC.md. The loader reads every other ModuleScript in its own folder automatically (script:GetChildren()); never list entries by name, so adding an entry means adding one file. The loader's header KIND is core. Loader: get(id), all() sorted by the order field, count(), validation of every entry (order is a unique number, groups list an enemy id and a count above 0, multipliers above 0; the enemy id must exist in the enemy catalog). A bad entry prints one message with file and field and is skipped. Entries are data only. Mark editable values with -- EDIT:.",
+      "outputs": [
+        "src/shared/Catalog/Waves/init.luau",
+        "src/shared/Catalog/Waves/Wave1.luau",
+        "src/shared/Catalog/Waves/Wave2.luau",
+        "src/shared/Catalog/Waves/Wave3.luau"
+      ],
+      "depends_on": [
+        "config",
+        "catalog-enemies"
+      ]
+    },
+    {
+      "id": "variants-weapon",
+      "title": "Variants registry and weapon hit styles",
       "model": "coder-strong",
-      "description": "Write two files. 1. studio/build/WorldBuild.luau: ONE Luau chunk run in Edit mode (using literals matching Config in context, do not require Config). Build the Arena, flat horizontal CenterRing, PlayerSpawn, 6 EnemySpawns, multi-part Sword (`Handle`, `Guard`, `Blade` welded with `WeldConstraint`, `CanCollide=false`, `Grip` matching `Config.SWORD_GRIP` so it sits properly in-hand), and styled `WaveHud` satisfying CONTRACT.md. Destroy existing Arena, Weapons.Sword, WaveHud, and Workspace.SpawnLocation in while loops first. Never create scripts. End with `print('BUILD_OK')`. 2. src/server/tests/WorldTest.server.luau: PipelineTestMode-gated tests for world-has-arena, world-has-spawns, world-has-sword (verify Handle, Guard, Blade, CanCollide=false, welded to Handle, and Grip position/orientation within `Config.SWORD_GRIP_TOLERANCE`), and world-has-hud (non-zero TextLabel sizes); set TestDone_WorldTest and print PIPELINE_DONE.",
+      "description": "Write init.luau (registry: Variants.get(id) returns the module whose file name equals id, or nil with a clear warning; it reads the children of its own folder), FrontArc.luau and Spin.luau. Both implement findTargets(character, entry, enemies) from CONTRACT.md: pure geometry, no changes to the world. FrontArc returns living enemies (Humanoid Health above 0) within entry.range of the character's HumanoidRootPart (root to root distance) with a flat dot product of LookVector and direction above 0. Spin does the same without the facing test. Use only entry fields, never fixed numbers. Header KIND: core for init, variant for the other two.",
+      "outputs": [
+        "src/shared/Variants/init.luau",
+        "src/shared/Variants/FrontArc.luau",
+        "src/shared/Variants/Spin.luau"
+      ],
+      "depends_on": [
+        "config",
+        "catalog-weapons"
+      ]
+    },
+    {
+      "id": "enemy-factory",
+      "title": "Enemy factory and its test",
+      "model": "coder-strong",
+      "description": "Write src/shared/EnemyFactory.luau: create(entry, wave) returns an enemy Model. Default look: built in code from entry.style (a HumanoidRootPart set as PrimaryPart, a Head welded on, a Humanoid with MaxHealth and Health = entry.health x the wave's healthMultiplier and WalkSpeed = entry.speed x speedMultiplier; wave is the wave entry). Own model: if a Model named entry.id is in ServerStorage.<enemy models folder name from Config> and has a Humanoid and a HumanoidRootPart, clone it and set health and speed in the same way (always read the models folder name from Config; never write it as a string); otherwise use the default look and print one warning. Tag the model with the Enemy tag and set the EnemyId attribute. The factory does not parent the model. Also write src/server/tests/EnemyFactoryTest.server.luau with tests enemy-default-look (model has root part, head, humanoid with the expected health) and enemy-own-model (build a temporary model named like a catalog enemy id in the models folder, check that create returns a clone of it, then destroy it). Follow the marker rules in CONTRACT.md.",
+      "outputs": [
+        "src/shared/EnemyFactory.luau",
+        "src/server/tests/EnemyFactoryTest.server.luau"
+      ],
+      "depends_on": [
+        "config",
+        "catalog-enemies",
+        "catalog-waves"
+      ],
+      "playtest": {
+        "tests": [
+          "enemy-default-look",
+          "enemy-own-model"
+        ]
+      }
+    },
+    {
+      "id": "variants-enemy",
+      "title": "Enemy behaviors and their test",
+      "model": "coder-strong",
+      "description": "Write src/shared/Variants/Chase.luau and Shoot.luau. Both implement step(enemy, entry, players, dt) from CONTRACT.md. Chase: MoveTo the nearest living player's HumanoidRootPart; if within entry.params reach of a living player, TakeDamage(entry.params damage), at most once per cooldown per enemy (keep the time of the last hit per enemy). Shoot: the enemy stands still; if a living player is within entry.params range, fire at most once per cooldown a small projectile Part that flies toward that player at the projectile speed, TakeDamage on the first living player character it touches (once), and is destroyed on a hit or after its lifetime. Projectiles are created by the server; no RemoteEvents. Also write src/server/tests/VariantEnemyTest.server.luau with the tests chaser-moves-toward-player and shooter-hurts-player. Create dummy enemies with EnemyFactory, put them in a folder Workspace.TestDummies (not in the Enemies folder), call step in a loop with task.wait(0.2), destroy them at the end. The player may lose health but must not die. Follow the quiet-state rules in CONTRACT.md.",
+      "outputs": [
+        "src/shared/Variants/Chase.luau",
+        "src/shared/Variants/Shoot.luau",
+        "src/server/tests/VariantEnemyTest.server.luau"
+      ],
+      "depends_on": [
+        "variants-weapon",
+        "enemy-factory"
+      ],
+      "playtest": {
+        "tests": [
+          "chaser-moves-toward-player",
+          "shooter-hurts-player"
+        ]
+      }
+    },
+    {
+      "id": "template-test",
+      "title": "Catalog and variant test",
+      "model": "coder-light",
+      "description": "Write src/server/tests/TemplateTest.server.luau. Tests: enemies-valid, weapons-valid, waves-valid (each catalog has at least one entry, and every entry's variant id exists in Variants, every wave group names a known enemy, every weapon toolName is a string), front-arc-targets (use FrontArc.findTargets with made-up dummy models: one in front inside range is found, one behind is not, one in front outside range is not), spin-targets (Spin finds the one behind). Dummies are plain Models with a Humanoid and a HumanoidRootPart, not in Workspace.Enemies; destroy them at the end. Follow the marker rules in CONTRACT.md. Write only the one required output file; never write the catalog or variant files. Known trap: Selene fails an if/elseif chain whose branches have the same body (if_same_then_else); combine such conditions with or.",
+      "outputs": [
+        "src/server/tests/TemplateTest.server.luau"
+      ],
+      "depends_on": [
+        "catalog-enemies",
+        "catalog-weapons",
+        "catalog-waves",
+        "variants-weapon",
+        "variants-enemy"
+      ],
+      "playtest": {
+        "tests": [
+          "enemies-valid",
+          "weapons-valid",
+          "waves-valid",
+          "front-arc-targets",
+          "spin-targets"
+        ]
+      }
+    },
+    {
+      "id": "world-build",
+      "title": "Build script and test for the Studio-built world",
+      "model": "coder-light",
+      "description": "Write studio/build/WorldBuild.luau and src/server/tests/WorldTest.server.luau. The build script is one chunk for Studio Edit mode. It builds what SPEC.md lists under Physical parts, with the names from CONTRACT.md, as literal strings (it cannot require modules). It builds only what is missing: if Workspace.Arena, a weapon Tool or StarterGui.WaveHud exists, leave it untouched, unless FORCE_REBUILD is true; then destroy it and build it again. Tools: one for each of Sword and Whirl, each with a Handle part (different sizes or colors) and RequiresHandle true, CanBeDropped false. Set Parent last; never create scripts. WorldTest tests: world-has-arena (Arena with a floor, four walls, a SpawnLocation named PlayerSpawn), world-has-spawns (six parts in Arena.EnemySpawns carrying the EnemySpawn tag), world-has-weapon-tools (every weapon catalog entry has a Tool named toolName in ServerStorage.Weapons with a Handle), world-has-hud (the ScreenGui with the three labels). Use Config for names in the test.",
       "outputs": [
         "studio/build/WorldBuild.luau",
         "src/server/tests/WorldTest.server.luau"
       ],
       "depends_on": [
-        "wave-config"
+        "config",
+        "catalog-weapons"
       ],
       "studio_exec": {
         "script": "studio/build/WorldBuild.luau"
@@ -32,22 +159,25 @@
         "tests": [
           "world-has-arena",
           "world-has-spawns",
-          "world-has-sword",
+          "world-has-weapon-tools",
           "world-has-hud"
         ]
       }
     },
     {
       "id": "wave-core",
-      "title": "Wave state machine, styled enemies with health bars, and CoreTest",
+      "title": "Wave state machine and its test",
       "model": "coder-strong",
-      "description": "Write two files. 1. src/server/WaveService.server.luau: full wave loop per SPEC.md and CONTRACT.md, reading all enemy sizes, colors, animation timings, and template settings from Config. Support optional custom `ServerStorage[Config.ENEMY_TEMPLATE_FOLDER].Enemy` (falling back to a clean articulated placeholder using Config proportions/colors and `Motor6D` limbs so enemies walk, lunge on attack, and fade on death via TweenService / 0.2s loop). Set `ATTR_ENEMIES_LEFT` and `ATTR_WAVE` before `ATTR_STATE=STATE_IN_WAVE`. Handle spacing (`offsetIndex`), late joiners, `TestDone_CombatTest` wait (`FindFirstChild('tests', true)`), and Won/Lost/Restart. 2. src/server/tests/CoreTest.server.luau: PipelineTestMode-gated tests for wave-starts, enemy-count-matches, kill-updates-count, enemy-chases-player (plus geometry check verifying every spawned Enemy part is joined via WeldConstraint/Motor6D to PrimaryPart and bounding box fits `Config.ENEMY_MAX_SIZE`); set TestDone_CoreTest and print PIPELINE_DONE.",
+      "description": "Write src/server/WaveService.server.luau and src/server/tests/CoreTest.server.luau. WaveService: set Players.CharacterAutoLoads to false; create the Enemies folder; set the three Workspace attributes (Waiting, 0, 0); load the first character; in test mode (attribute PipelineTestMode) wait for the TestDone gates in CONTRACT.md; wait FIRST_WAVE_DELAY; then run the waves from WaveCatalog.all(): state InWave, load every player's character, create each enemy with EnemyFactory (groups spread over the EnemySpawn parts in turn, parent to the Enemies folder), count deaths with Humanoid.Died for the enemies it created, update EnemiesLeft. One loop, every 0.2 s, calls the enemy variant step (from the enemy entry found by the EnemyId attribute, through Variants) for each living enemy, in pcall. Loss, intermission, win, restart and late joiners work as in SPEC.md. CoreTest tests: wave-starts, enemy-count-matches (EnemiesLeft equals the sum of the counts of wave 1), kill-updates-count, enemy-chases-player (a Chaser gets closer). CoreTest does not kill players and does not change game state. Known trap: if wave 1 is over when the test starts, report FAIL with the reason 'wave 1 was missed'.",
       "outputs": [
         "src/server/WaveService.server.luau",
         "src/server/tests/CoreTest.server.luau"
       ],
       "depends_on": [
-        "wave-config",
+        "config",
+        "catalog-waves",
+        "enemy-factory",
+        "variants-enemy",
         "world-build"
       ],
       "playtest": {
@@ -61,16 +191,17 @@
     },
     {
       "id": "weapon-combat",
-      "title": "Sword combat, visual swing/hit feedback, kill counter, and CombatTest",
+      "title": "Weapons, server-side hit checks, kill counter, and its test",
       "model": "coder-strong",
-      "description": "Write three files. 1. src/server/CombatService.server.luau: handle `Players:GetPlayers()` and `PlayerAdded`, `leaderstats.Kills`, Sword cloning on `CharacterAdded`, single `Activated` connection on creation, Config-driven hit validation (only require `HumanoidRootPart` and `Humanoid` on tagged enemies), `IsFlashing`-guarded hit flash, and Config-driven TweenService/Debris hit sparks. 2. src/client/CombatFeedback.client.luau: bind equipped Swords once on Character (weak table, no Backpack listeners), preserve initial `Grip` as rest pose, and play Config-driven alternating diagonal slash tweens + brief fading client slash arc. 3. src/server/tests/CombatTest.server.luau: PipelineTestMode-gated tests for sword-given-on-spawn, sword-damages-enemy-in-range, sword-ignores-enemy-out-of-range, kill-adds-score; set TestDone_CombatTest and print PIPELINE_DONE.",
+      "description": "Write src/server/CombatService.server.luau and src/server/tests/CombatTest.server.luau. CombatService: create leaderstats Kills for every player (also players already in the game); on every CharacterAdded give every weapon in Config STARTING_WEAPONS (a list of weapon entry ids) by cloning the Tool named entry.toolName from ServerStorage.Weapons into the Backpack, removing old copies first; on Tool.Activated (server side; find the weapon entry of the tool by its name) check the per-player cooldown (entry.cooldown), that the character is alive, find the targets with the entry's variant findTargets over all living Enemy-tagged Models, TakeDamage(entry.damage) on each, and add 1 to Kills for each enemy that this hit brought to 0. Clean up when players leave. CombatTest tests: sword-given-on-spawn (every weapon in STARTING_WEAPONS is in the Backpack or character), sword-damages-enemy-in-range (equip the Sword tool with Humanoid:EquipTool), sword-ignores-enemy-out-of-range, kill-adds-score, with dummy enemies named TestDummy (Humanoid, HumanoidRootPart, Enemy tag) placed at distances taken from the Sword entry; destroy them at the end. Do not kill the player.",
       "outputs": [
         "src/server/CombatService.server.luau",
-        "src/client/CombatFeedback.client.luau",
         "src/server/tests/CombatTest.server.luau"
       ],
       "depends_on": [
-        "wave-config",
+        "config",
+        "catalog-weapons",
+        "variants-weapon",
         "world-build"
       ],
       "playtest": {
@@ -86,22 +217,20 @@
       "id": "wave-hud",
       "title": "HUD client script",
       "model": "coder-light",
-      "description": "Write src/client/WaveHud.client.luau. Require Config from ReplicatedStorage.Shared. Wait up to 15s for PlayerGui.<Config.HUD_NAME> and look up WaveLabel, EnemiesLabel, StatusLabel recursively via FindFirstChild(name, true). Display 'Wave N / TOTAL' (or 'Wave - / TOTAL' when 0), 'Enemies: N', and status text ('Get ready', 'Fight!', 'Next wave soon', 'You win!', 'You lost'). Update on GetAttributeChangedSignal for ATTR_WAVE, ATTR_ENEMIES_LEFT, ATTR_STATE, on start, and on ChildAdded if ScreenGui is replaced. Read only.",
+      "description": "Write src/client/WaveHud.client.luau. Read Config from ReplicatedStorage.Shared. Wait up to 15 s for PlayerGui.WaveHud (built in Studio; names in Config). WaveLabel: 'Wave N / T' (N from the Wave attribute, '-' when 0; T from WaveCatalog.count()). EnemiesLabel: 'Enemies: N'. StatusLabel by state: Waiting 'Get ready', InWave 'Fight!', Intermission 'Next wave soon', Won 'You win!', Lost 'You lost'. Read all texts and label formats from Config (TEXT_ and LABEL_FORMAT names in the Config Wave file); never write them as literal strings in this file. Update on GetAttributeChangedSignal and once at the start. Read only. Do not create GUI objects.",
       "outputs": [
         "src/client/WaveHud.client.luau"
       ],
       "depends_on": [
-        "wave-config"
-      ],
-      "studio_steps": [
-        "Start a playtest in Play mode. Confirm PlayerGui.WaveHud is visible with non-zero label sizes and report the three label texts."
+        "config",
+        "catalog-waves"
       ]
     },
     {
       "id": "full-run",
-      "title": "Full game test: win, restart, loss",
+      "title": "Full game test: win, loss, restart",
       "model": "coder-strong",
-      "description": "Write src/server/tests/FullRunTest.server.luau. Start with the PipelineTestMode guard from CONTRACT.md. Wait up to 60s for a player and TestDone_WorldTest, TestDone_CoreTest, TestDone_CombatTest (for existing scripts). Then run game-reaches-won (kill enemies in Workspace.Enemies every 0.3s up to 60s until State==Won, verify Wave==TOTAL_WAVES and Intermission seen), game-restarts (wait for Waiting/Wave 0 then InWave), game-reaches-lost (kill all player characters, verify State==Lost and EnemiesLeft==0). Total time under 150s; every wait bounded. Set TestDone_FullRunTest and print PIPELINE_DONE.",
+      "description": "Write src/server/tests/FullRunTest.server.luau with the tests game-reaches-won, game-restarts, game-reaches-lost. First wait for a player and for the other test scripts (rules in CONTRACT.md, 60 s total). game-reaches-won: for up to 90 s, every 0.3 s set the Humanoid health of every living enemy in Workspace.Enemies to 0 until State is Won; also check that Wave equals WaveCatalog.count() and that Intermission was seen once. game-restarts: after Won, State becomes Waiting and Wave 0 within RESTART_SECONDS + 6 s, then InWave within FIRST_WAVE_DELAY + 8 s. game-reaches-lost: during InWave set every player's Humanoid health to 0; within 6 s State is Lost and EnemiesLeft is 0. Order: won, restarts, lost. Every wait has a time limit; total under 180 s.",
       "outputs": [
         "src/server/tests/FullRunTest.server.luau"
       ],
