@@ -544,9 +544,16 @@ class PauseTests(PhaseTestBase):
         self.write(cfg, [self.task("t1")], phases=self.phases((1, "P1")))
         self.run_orch()
         self.assertEqual(self.state().get("t1"), "paused")
-        # Second run: mock succeeds this time
+        # Second run: mock succeeds this time. The temp router state still holds the
+        # first run's cooldown for a/b, so use fresh entries; do not touch that file.
         self.mock.scripts.clear()
         self.mock.defaults.clear()
+        cfg2 = self.cfg()
+        cfg2["phases"]["max_wait_minutes"] = 0
+        cfg2["models"]["c"] = {**cfg2["models"]["a"], "base_url": self.mock.url("c")}
+        cfg2["models"]["d"] = {**cfg2["models"]["b"], "base_url": self.mock.url("d")}
+        cfg2["pools"]["P"] = {"entries": ["c", "d"]}
+        self.write(cfg2, [self.task("t1")], phases=self.phases((1, "P1")))
         r = self.run_orch()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(self.state().get("t1"), "ok")
@@ -581,6 +588,10 @@ class ReportTests(PhaseTestBase):
     def test_report_lists_long_context_tasks(self):
         cfg = self.cfg()
         cfg["context_warn_chars"] = 1  # trigger on any context
+        # gather_context only sees files that already exist, so create the output first.
+        out = self.dir / "src" / "shared" / "t1.luau"
+        out.parent.mkdir(parents=True)
+        out.write_text("-- existing output\n", encoding="utf-8")
         self.write(cfg, [self.task("t1")], phases=self.phases((1, "P1")))
         r = self.run_orch()
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
