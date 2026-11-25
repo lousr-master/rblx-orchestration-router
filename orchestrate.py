@@ -34,13 +34,17 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
 
-from router import Router, RouterError
+from router import Exhausted, Router, RouterError
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "pipeline.config.json"
 TASKS_PATH = ROOT / "spec" / "tasks.json"
 SPEC_PATH = ROOT / "spec" / "SPEC.md"
 CONTRACT_PATH = ROOT / "spec" / "CONTRACT.md"
+SPEC_CONTRACT_DIR = ROOT / "spec" / "contract"
+BASE_CONTRACT_PATH = SPEC_CONTRACT_DIR / "base.md"
+DEFAULT_PHASES_MAX_WAIT_MINUTES = 30
+DEFAULT_CONTEXT_WARN_CHARS = 60000
 REPORTS_DIR = ROOT / "reports"
 STATE_PATH = REPORTS_DIR / "state.json"
 ROUTER_STATE_PATH = REPORTS_DIR / "router_state.json"
@@ -90,7 +94,7 @@ cross-file APIs. If the contract is missing something you need, say so in the SU
 of guessing.
 
 Code rules:
-- Luau only. Line 1 of every file is --!strict, and the header block comment starts on line 2. Use tabs for indentation.
+- Luau only. Line 1 of every file is --!strict. Use tabs for indentation. Do not write the file header block comment; the pipeline adds it automatically.
 - Use only real Roblox APIs. Do not use deprecated ones (wait(), spawn(), delay(), BodyVelocity
   and similar); use task.wait(), task.spawn(), task.delay(), and modern constraints.
 - Respect the client/server split: server code in src/server (*.server.luau), client code in
@@ -122,7 +126,7 @@ to create non-script instances (parts, tools, UI, tags, attributes). Rules:
 - Never create or edit Script, LocalScript or ModuleScript instances, never use .Source or loadstring, and never touch
   ReplicatedStorage, ServerScriptService or StarterPlayer (Rojo owns those).
 - Parent new GUI to StarterGui, new tools to ServerStorage, world parts to Workspace.
-- Start, after the header, with local FORCE_REBUILD = false; build only what is missing, and rebuild everything when it is true.
+- Start with local FORCE_REBUILD = false; build only what is missing, and rebuild everything when it is true.
 - No waiting, no yielding, no network. End with: print("BUILD_OK")
 
 Output format (nothing else outside these blocks):
@@ -131,8 +135,10 @@ Output format (nothing else outside these blocks):
 === END FILE ===
 (one block per required file)
 === SUMMARY ===
-<3-8 lines: what you built, public functions/events exposed, assumptions, anything the
-reviewer must check or any gap in the contract>
+PURPOSE: <one sentence>
+HOW TO CHANGE: <one or two sentences>
+HOW TO ADD: <one or two sentences, or none>
+<optional 1-5 lines: public functions/events exposed, assumptions, anything the reviewer must check or any gap in the contract>
 === END SUMMARY ===
 """
 
@@ -144,7 +150,10 @@ FORMAT_HINT = (
     "=== END FILE ===\n"
     "(one block per required file)\n"
     "=== SUMMARY ===\n"
-    "<3-8 lines>\n"
+    "PURPOSE: <one sentence>\n"
+    "HOW TO CHANGE: <one or two sentences>\n"
+    "HOW TO ADD: <one or two sentences, or none>\n"
+    "<optional notes>\n"
     "=== END SUMMARY ==="
 )
 
@@ -398,14 +407,72 @@ def build_user_prompt(task, ctx_files, feedback=None):
     return "\n".join(parts)
 
 
-def gather_context(task, tasks_by_id):
+EXPORT_FN_RE = re.compile(r"^(?:local\s+)?function\s+[A-Za-z_][A-Za-z0-9_]*[.:]([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+EXPORT_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)")
+EXPORT_TYPE_RE = re.compile(r"^export\s+type\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def extract_exported_names(text):
+    """Extract exported function, field, and type names from Luau source."""
+    names = []
+    seen = set()
+    cleaned = strip_luau_comments_and_strings(text)
+    for line in cleaned.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        for rx in (EXPORT_FN_RE, EXPORT_ASSIGN_RE, EXPORT_TYPE_RE):
+            m = rx.match(s)
+            if m:
+                n = m.group(1)
+                if n not in seen:
+                    seen.add(n)
+                    names.append(n)
+                break
+    return names
+
+
+def extract_digest(rel, text):
+    """Return a compact digest (PURPOSE, USES, exported names) or None if no valid header exists."""
+    hdr, errs = parse_header(text)
+    if not hdr or errs:
+        return None
+    exports = extract_exported_names(text)
+    exports_s = ", ".join(exports) if exports else "none"
+    return (
+        f"-- DIGEST: {rel}\n"
+        f"-- PURPOSE: {hdr['PURPOSE']}\n"
+        f"-- USES: {hdr['USES']}\n"
+        f"-- EXPORTS: {exports_s}"
+    )
+
+
+def gather_context(task, tasks_by_id, root=ROOT):
     files = {}
-    wanted = list(task.get("context_files", []))
+    task_ph = int(task.get("phase", 1))
+    explicit_ctx = set(task.get("context_files", []))
+    for rel in task.get("context_files", []):
+        text = read_text(root / rel)
+        if text:
+            files[rel] = text
     for dep in task.get("depends_on", []):
-        wanted.extend(tasks_by_id[dep].get("outputs", []))
-    wanted.extend(task["outputs"])
-    for rel in wanted:
-        text = read_text(ROOT / rel)
+        dep_task = tasks_by_id[dep]
+        dep_ph = int(dep_task.get("phase", 1))
+        for rel in dep_task.get("outputs", []):
+            if rel in files:
+                continue
+            text = read_text(root / rel)
+            if not text:
+                continue
+            if dep_ph < task_ph and rel not in explicit_ctx:
+                digest = extract_digest(rel, text)
+                files[rel] = digest if digest is not None else text
+            else:
+                files[rel] = text
+    for rel in task["outputs"]:
+        if rel in files:
+            continue
+        text = read_text(root / rel)
         if text:
             files[rel] = text
     return files
@@ -854,7 +921,7 @@ NUM_LIT_RE = re.compile(
 )
 ALLOWED_LITERALS = {"0", "1", "2", "-1"}
 LUAU_UNARY_BEFORE_KW = {"return", "and", "or", "not", "then", "else", "elseif", "do", "until", "in"}
-MODULES_HEADING_RE = re.compile(r"^#{1,6}\s+Modules\s*$")
+MODULES_HEADING_RE = re.compile(r"^#{1,6}\s+Modules\b.*$")
 ANY_HEADING_RE = re.compile(r"^#{1,6}\s+")
 
 
@@ -1059,27 +1126,186 @@ def load_config_fields(root=ROOT):
     return fields, errors, True
 
 
-def parse_values_used_entries(raw_val):
+def parse_values_used(raw_val):
     if not raw_val or raw_val.strip().lower() == "none":
         return []
+    return [part.strip() for part in raw_val.split(",") if part.strip() and part.strip().lower() != "none"]
+
+
+def infer_kind(rel):
+    p = rel.replace("\\", "/")
+    if Path(p).name == "init.luau":
+        return "core"
+    if "/Config/" in f"/{p}":
+        return "values"
+    if "/Catalog/" in f"/{p}":
+        return "catalog"
+    if "/Variants/" in f"/{p}":
+        return "variant"
+    if "/tests/" in f"/{p}":
+        return "test"
+    if p.startswith("studio/") or "/build/" in f"/{p}":
+        return "build"
+    return "core"
+
+
+def strip_luau_comments(text):
     out = []
-    for part in raw_val.split(","):
-        raw = part.strip()
-        if not raw or raw.lower() == "none":
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "-" and i + 1 < n and text[i + 1] == "-":
+            j = i + 2
+            if j < n and text[j] == "[":
+                k = j + 1
+                while k < n and text[k] == "=":
+                    k += 1
+                if k < n and text[k] == "[":
+                    close = "]" + ("=" * (k - j - 1)) + "]"
+                    end = text.find(close, k + 1)
+                    end = n if end == -1 else end + len(close)
+                    out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+                    i = end
+                    continue
+            end = text.find("\n", i)
+            end = n if end == -1 else end
+            out.append(" " * (end - i))
+            i = end
             continue
-        norm = raw[7:].strip() if raw.startswith("Config.") else raw
-        if not norm:
-            norm = raw
-        out.append((raw, norm))
-    return out
+        if ch == "[":
+            k = i + 1
+            while k < n and text[k] == "=":
+                k += 1
+            if k < n and text[k] == "[":
+                close = "]" + ("=" * (k - i - 1)) + "]"
+                end = text.find(close, k + 1)
+                end = n if end == -1 else end + len(close)
+                out.append(text[i:end])
+                i = end
+                continue
+        if ch in ('"', "'"):
+            q = ch
+            j = i + 1
+            while j < n:
+                c = text[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == q or c == "\n":
+                    if c == q:
+                        j += 1
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
-def parse_values_used(raw_val):
-    return [norm for _raw, norm in parse_values_used_entries(raw_val)]
+REQUIRE_CALL_RE = re.compile(r"\brequire\s*\(")
+STR_LIT_RE = re.compile(r"""(['"])((?:\\.|(?!\1).)*)\1""")
+SUMMARY_FIELD_RE = re.compile(r"^(PURPOSE|HOW TO CHANGE|HOW TO ADD)\s*:\s*(.*)$", re.I)
 
 
-def _format_vu_label(raw, norm):
-    return f"'{raw}' (read as {norm})" if raw != norm else f"'{raw}'"
+def scan_uses(text):
+    no_comments = strip_luau_comments(text)
+    uses, seen = [], set()
+    for m in REQUIRE_CALL_RE.finditer(no_comments):
+        i = m.end()
+        depth = 1
+        in_str = None
+        while i < len(no_comments) and depth > 0:
+            c = no_comments[i]
+            if in_str:
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == in_str:
+                    in_str = None
+            else:
+                if c in ('"', "'"):
+                    in_str = c
+                elif c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+            i += 1
+        arg = no_comments[m.end():i - 1].strip() if depth == 0 else ""
+        if not arg:
+            continue
+        str_parts = [sm.group(2) for sm in STR_LIT_RE.finditer(arg) if sm.group(2)]
+        name = "/".join(str_parts) if str_parts else re.sub(r"\s+", "", arg)
+        if name and name not in seen:
+            seen.add(name)
+            uses.append(name)
+    return ", ".join(uses) if uses else "none"
+
+
+def scan_values_used(text):
+    stripped = strip_luau_comments_and_strings(text)
+    vals = list(dict.fromkeys(CONFIG_REF_RE.findall(stripped)))
+    return ", ".join(vals) if vals else "none"
+
+
+def parse_summary_header_fields(summary_text):
+    fields = {}
+    first_note = ""
+    if summary_text and summary_text.strip() != "(no summary returned)":
+        for raw in summary_text.splitlines():
+            s = raw.strip()
+            if not s:
+                continue
+            m = SUMMARY_FIELD_RE.match(s)
+            if m:
+                key = m.group(1).upper()
+                val = re.sub(r"\s+", " ", m.group(2).strip())
+                if val:
+                    fields[key] = val
+            elif not first_note:
+                first_note = re.sub(r"\s+", " ", s)
+    purpose = fields.get("PURPOSE") or first_note or "Generated module."
+    how_to_change = fields.get("HOW TO CHANGE") or "Edit this file or its Config values."
+    how_to_add = fields.get("HOW TO ADD") or "none"
+    return purpose, how_to_change, how_to_add
+
+
+def strip_leading_strict_and_header(text):
+    lines = text.splitlines(keepends=True)
+    idx = 0
+    while idx < len(lines) and (not lines[idx].strip() or lines[idx].strip() == "--!strict"):
+        idx += 1
+    rest = "".join(lines[idx:])
+    if rest.startswith("--[["):
+        end = rest.find("]]")
+        if end != -1:
+            rest = rest[end + 2:].lstrip("\r\n")
+    return rest
+
+
+def apply_generated_header(rel, body, owner_task, summary_text=""):
+    if not rel.endswith(".luau"):
+        return body
+    code = strip_leading_strict_and_header(body)
+    kind = infer_kind(rel)
+    uses = scan_uses(code)
+    values_used = "none" if kind in ("values", "build") else scan_values_used(code)
+    purpose, how_to_change, how_to_add = parse_summary_header_fields(summary_text)
+    header = (
+        "--!strict\n"
+        "--[[\n"
+        f"FILE: {rel}\n"
+        f"OWNER TASK: {owner_task or 'unknown'}\n"
+        f"KIND: {kind}\n"
+        f"PURPOSE: {purpose}\n"
+        f"USES: {uses}\n"
+        f"VALUES USED: {values_used}\n"
+        f"HOW TO CHANGE: {how_to_change}\n"
+        f"HOW TO ADD: {how_to_add}\n"
+        "]]\n"
+    )
+    return header + code
 
 
 def task_owns_config(task):
@@ -1094,7 +1320,128 @@ def config_owner_task_ids(tasks):
     return [t["id"] for t in (tasks or ()) if task_owns_config(t)]
 
 
-def analyze_config_references(files_dict, headers_by_path, tasks, state, state_lock=None, root=ROOT):
+def load_plan(path=TASKS_PATH):
+    """Load tasks.json and return (phases, ordered_tasks). Synthesizes phase 1 if 'phases' is absent."""
+    data = read_json(path)
+    tasks = order_tasks(data["tasks"])
+    raw_phases = data.get("phases")
+    if raw_phases:
+        phases = sorted(
+            [
+                {
+                    "id": int(p["id"]),
+                    "name": p.get("name", f"Phase {p['id']}"),
+                    "result": p.get("result", ""),
+                    "contract": p.get("contract", ""),
+                    "manual_checks": list(p.get("manual_checks") or []),
+                }
+                for p in raw_phases
+            ],
+            key=lambda p: p["id"],
+        )
+    else:
+        phases = [{"id": 1, "name": "Default", "result": "", "contract": "", "manual_checks": []}]
+    return phases, tasks
+
+
+def task_phase(task):
+    return int(task.get("phase", 1))
+
+
+def base_contract_path(root=ROOT):
+    base = root / "spec" / "contract" / "base.md"
+    if base.is_file():
+        return base
+    return root / "spec" / "CONTRACT.md"
+
+
+def load_contract_for_phase(phase_id, phases, root=ROOT):
+    """Assemble base contract + slices for phases <= phase_id. Falls back to CONTRACT.md."""
+    base_p = base_contract_path(root)
+    parts = []
+    loaded = []
+    if base_p.is_file():
+        parts.append(read_text(base_p))
+        loaded.append(base_p.relative_to(root).as_posix())
+    for p in phases or ():
+        if p["id"] <= phase_id and p.get("contract"):
+            sp = root / p["contract"]
+            if sp.is_file():
+                parts.append(read_text(sp))
+                loaded.append(p["contract"])
+    return "\n\n".join(parts), loaded
+
+
+def check_todo_in_contracts(phases, root=ROOT):
+    """Return relative paths of base contract and slices that still contain 'TODO'."""
+    todo_files = []
+    seen = set()
+    candidates = [base_contract_path(root)]
+    for p in phases or ():
+        if p.get("contract"):
+            candidates.append(root / p["contract"])
+    for p in candidates:
+        if p.is_file():
+            rel = p.relative_to(root).as_posix()
+            if rel in seen:
+                continue
+            seen.add(rel)
+            if "TODO" in read_text(p):
+                todo_files.append(rel)
+    return todo_files
+
+
+CONFIG_NAMES_HEADING_RE = re.compile(r"^#{1,6}\s+Config names\b.*$", re.I)
+
+
+def parse_contract_config_names(contract_text):
+    """Extract Config field names listed under '## Config names' in contract text."""
+    names = set()
+    in_section = False
+    for ln in (contract_text or "").splitlines():
+        s = ln.strip()
+        if not in_section:
+            if CONFIG_NAMES_HEADING_RE.match(s):
+                in_section = True
+            continue
+        if ANY_HEADING_RE.match(s):
+            break
+        if s.startswith("-") and ":" in s:
+            _, rhs = s.split(":", 1)
+            for tok in re.findall(r"\b([A-Z][A-Z0-9_]*)\b", rhs):
+                names.add(tok)
+    return names
+
+
+def check_contract_modules_phased(tasks, phases, root=ROOT):
+    """Check Modules table in base contract and every existing phase slice."""
+    base_p = base_contract_path(root)
+    files_to_check = []
+    if base_p.is_file():
+        files_to_check.append((base_p.relative_to(root).as_posix(), read_text(base_p)))
+    for p in phases or ():
+        if p.get("contract"):
+            sp = root / p["contract"]
+            if sp.is_file():
+                files_to_check.append((p["contract"], read_text(sp)))
+    if not files_to_check:
+        return "skipped (no contract files)", [], []
+
+    all_errs, all_warns = [], []
+    statuses = []
+    for rel, txt in files_to_check:
+        st, errs, warns = check_contract_modules(tasks, txt)
+        statuses.append(f"{rel}: {st}")
+        all_errs.extend(f"{rel}: {e}" for e in errs)
+        all_warns.extend(f"{rel}: {w}" for w in warns)
+    summary = " | ".join(statuses)
+    if all_errs:
+        return f"ERROR ({len(all_errs)})", all_errs, all_warns
+    return summary, [], all_warns
+
+
+def analyze_config_references(files_dict, headers_by_path, tasks, state, state_lock=None, root=ROOT,
+                              contract_text=""):
     src_files = {rel: txt for rel, txt in files_dict.items() if rel.startswith("src/") and rel.endswith(".luau")}
     if not src_files:
         return "skipped: no src/ outputs", [], [], []
@@ -1106,6 +1453,7 @@ def analyze_config_references(files_dict, headers_by_path, tasks, state, state_l
     if load_errs:
         return f"ERROR ({len(load_errs)})", load_errs, [], sorted(fields)
 
+    contract_cfg = parse_contract_config_names(contract_text) if contract_text else set()
     errors, missing_names = [], []
     missing_seen = set()
     for rel, text in src_files.items():
@@ -1115,22 +1463,15 @@ def analyze_config_references(files_dict, headers_by_path, tasks, state, state_l
             name = m.group(1)
             if name not in fields and name not in seen_refs:
                 seen_refs.add(name)
-                errors.append(f"config check: {rel}: Config.{name} is not defined in Config")
+                if contract_cfg and name not in contract_cfg:
+                    errors.append(
+                        f"config check: {rel}: Config.{name} is not defined in Config or contract Config names"
+                    )
+                else:
+                    errors.append(f"config check: {rel}: Config.{name} is not defined in Config")
                 if name not in missing_seen:
                     missing_seen.add(name)
                     missing_names.append(name)
-        hdr = headers_by_path.get(rel)
-        if hdr:
-            seen_vu = set()
-            for raw_vu, name in parse_values_used_entries(hdr.get("VALUES USED", "")):
-                if name not in fields and name not in seen_vu:
-                    seen_vu.add(name)
-                    errors.append(
-                        f"config check: {rel}: VALUES USED {_format_vu_label(raw_vu, name)} is not defined in Config"
-                    )
-                    if name not in missing_seen:
-                        missing_seen.add(name)
-                        missing_names.append(name)
     defined_names = sorted(fields)
     if errors:
         return f"ERROR ({len(errors)})", errors, missing_names, defined_names
@@ -1161,11 +1502,12 @@ def _is_unary_minus(line, minus_idx):
     return False
 
 
-def check_literal_warnings(files_dict, headers_by_path):
+def check_literal_warnings(files_dict, headers_by_path=None):
     warnings = []
     for rel, text in files_dict.items():
-        hdr = headers_by_path.get(rel)
-        if not hdr or hdr.get("KIND") not in ("core", "variant"):
+        hdr = headers_by_path.get(rel) if headers_by_path else None
+        kind = hdr.get("KIND") if hdr else infer_kind(rel)
+        if kind not in ("core", "variant"):
             continue
         stripped = strip_luau_comments_and_strings(text)
         for lineno, line in enumerate(stripped.splitlines(), 1):
@@ -1356,33 +1698,6 @@ def check_child_name_slashes(files_dict):
     return errors
 
 
-def check_values_used_matches_code(files_dict, headers_by_path):
-    errors, warnings = [], []
-    for rel, text in files_dict.items():
-        hdr = headers_by_path.get(rel)
-        if not hdr or hdr.get("KIND") in ("values", "build"):
-            continue
-        stripped = strip_luau_comments_and_strings(text)
-        used_in_code = sorted(set(CONFIG_REF_RE.findall(stripped)))
-        declared_entries = {}
-        for raw_vu, norm in parse_values_used_entries(hdr.get("VALUES USED", "")):
-            declared_entries.setdefault(norm, raw_vu)
-        declared_set = set(declared_entries)
-        used_set = set(used_in_code)
-        for name in used_in_code:
-            if name not in declared_set:
-                errors.append(
-                    f"values used check: {rel}: code uses Config.{name} but '{name}' is not in VALUES USED"
-                )
-        for norm, raw_vu in declared_entries.items():
-            if norm not in used_set:
-                warnings.append(
-                    f"values used warning: {rel}: {_format_vu_label(raw_vu, norm)} "
-                    f"is in VALUES USED but code does not use Config.{norm}"
-                )
-    return errors, warnings
-
-
 def check_loader_init(files_dict):
     """17.3: init.luau under Config/, Catalog/<Cat>/, or Variants/ without GetChildren -> WARNING."""
     warnings = []
@@ -1432,35 +1747,29 @@ def find_tasks_without_test(tasks, root=ROOT):
 
 
 def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owner=None, owner_by_path=None,
-                        root=ROOT, log_label=None):
-    headers_by_path, hdr_errs = check_headers(
-        files_dict, expected_owner=expected_owner, owner_by_path=owner_by_path
-    )
+                        root=ROOT, log_label=None, contract_text=""):
     cfg_status, cfg_errs, cfg_missing, cfg_defined = analyze_config_references(
-        files_dict, headers_by_path, tasks, state, state_lock=state_lock, root=root
+        files_dict, {}, tasks, state, state_lock=state_lock, root=root, contract_text=contract_text
     )
-    vu_errs, vu_warns = check_values_used_matches_code(files_dict, headers_by_path)
     slash_errs = check_child_name_slashes(files_dict)
     loader_warns = check_loader_init(files_dict)
-    lit_warnings = check_literal_warnings(files_dict, headers_by_path)
+    lit_warnings = check_literal_warnings(files_dict)
     if log_label:
         log(f"[{log_label}] config check: {cfg_status}")
         if lit_warnings:
             log(f"[{log_label}] literal warnings: {len(lit_warnings)}")
-        if vu_warns:
-            log(f"[{log_label}] values used warnings: {len(vu_warns)}")
         if loader_warns:
             log(f"[{log_label}] loader warnings: {len(loader_warns)}")
-    all_errs = hdr_errs + cfg_errs + vu_errs + slash_errs
-    all_warns = lit_warnings + vu_warns + loader_warns
+    all_errs = cfg_errs + slash_errs
+    all_warns = lit_warnings + loader_warns
     return {
-        "headers": headers_by_path,
-        "header_check": f"ERROR ({len(hdr_errs)})" if hdr_errs else "pass",
+        "headers": {},
+        "header_check": "generated",
         "config_check": cfg_status,
         "config_missing_names": cfg_missing,
         "config_defined_names": cfg_defined,
         "literal_warnings": lit_warnings,
-        "values_used_warnings": vu_warns,
+        "values_used_warnings": [],
         "loader_warnings": loader_warns,
         "errors": all_errs,
         "warning_count": len(all_warns),
@@ -1686,7 +1995,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
         for rel, body in files.items():
             dest = ROOT / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(body, encoding="utf-8")
+            dest.write_text(apply_generated_header(rel, body, task["id"], summary), encoding="utf-8")
         set_phase(task["id"], "supervisor checks")
         errs, notes = run_checks(list(files))
         errors.extend(errs)
@@ -1874,7 +2183,10 @@ def run_fix_review(router, cfg, tasks, spec, contract, stats=None, run_dir=None,
                 for rel, body in files.items():
                     dest = ROOT / rel
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_text(body, encoding="utf-8")
+                    dest.write_text(
+                        apply_generated_header(rel, body, owner_by_path.get(rel, "fix-review"), summary),
+                        encoding="utf-8",
+                    )
                 touched = list(files)
                 errs, _ = run_checks(touched)
                 errors.extend(errs)
@@ -1980,13 +2292,18 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
         if prior_log_errs else None
     )
     system = f"{SYSTEM_RULES}\n\n{template_rules}\n\n# SPEC\n{spec}\n\n# CONTRACT\n{contract}"
+    ctx_files = gather_context(task, tasks_by_id)
+    ctx_len = sum(len(v) for v in ctx_files.values())
+    warn_chars = int(cfg.get("context_warn_chars", DEFAULT_CONTEXT_WARN_CHARS))
+    log(f"[{task['id']}] context: {ctx_len} chars" + (" (LONG)" if ctx_len > warn_chars else ""))
     messages = [{"role": "system", "content": system},
-                {"role": "user", "content": build_user_prompt(task, gather_context(task, tasks_by_id), feedback=prior_fb)}]
-    result = {"id": task["id"], "target": target, "served_by": [], "attempts": 0,
+                {"role": "user", "content": build_user_prompt(task, ctx_files, feedback=prior_fb)}]
+    result = {"id": task["id"], "phase": task_phase(task), "target": target, "served_by": [], "attempts": 0,
               "status": "failed", "files": [], "summary": "", "errors": [], "notes": [],
               "header_check": "not run", "config_check": "not run", "literal_warnings": [],
               "values_used_warnings": [], "loader_warnings": [], "playtest_log_warnings": [],
-              "template_error_count": 0, "template_warning_count": 0, "files_changed": False}
+              "template_error_count": 0, "template_warning_count": 0, "files_changed": False,
+              "context_chars": ctx_len}
     raw_dir = run_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     last_entry = None
@@ -1997,6 +2314,15 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
         try:
             log(f"[{task['id']}] attempt {attempt}/{max_attempts} -> calling {target}...")
             res = router.complete(target, messages, start_after=last_entry if (escalate and attempt > 1) else None)
+        except Exhausted as e:
+            if e.min_wait_s is not None:
+                result["attempts"] = attempt - 1
+                result["status"] = "paused"
+                result["pause_wait_s"] = e.min_wait_s
+                result["errors"] = [f"Router exhausted (cooling down; shortest wait {e.min_wait_s:.0f}s): {e}"]
+                return result
+            result["errors"] = [f"Router: {e}"]
+            return result
         except RouterError as e:
             result["errors"] = [f"Router: {e}"]
             return result
@@ -2015,7 +2341,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
             for rel, body in files.items():
                 dest = ROOT / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(body, encoding="utf-8")
+                dest.write_text(apply_generated_header(rel, body, task["id"], summary), encoding="utf-8")
             log(f"[{task['id']}] checking {len(files)} file(s)...")
             errs, notes = run_checks(list(files))
             errors.extend(errs)
@@ -2024,7 +2350,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                 result["files_changed"] = True
             tc = run_template_checks(
                 disk_files, tasks, state or {}, state_lock=state_lock,
-                expected_owner=task["id"], log_label=task["id"],
+                expected_owner=task["id"], log_label=task["id"], contract_text=contract,
             )
             curr_missing_cfg = tc["config_missing_names"]
             cfg_defined_names = tc["config_defined_names"]
@@ -2066,6 +2392,8 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
             log(f"[{task['id']}] running studio_exec...")
             outcome = exec_step(task, cfg, raw_dir, attempt, result, force_build=force_build)
             if outcome == "stop":
+                if result.get("studio_build") == "could not run":
+                    result["studio_stop"] = True
                 if stats:
                     stats.record_attempt(res.entry_key, res.model, res.latency_s, "playtest_fail")
                 return result
@@ -2077,6 +2405,8 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
             outcome = playtest_step(task, cfg, raw_dir, attempt, result,
                                     tasks=tasks, state=state, state_lock=state_lock)
             if outcome == "stop":
+                if result.get("playtest") in ("could not run", "no result"):
+                    result["studio_stop"] = True
                 if stats:
                     stats.record_attempt(res.entry_key, res.model, res.latency_s, "playtest_fail")
                 return result
@@ -2145,38 +2475,44 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
             template_rules="", tasks=(), force_build=False):
     t_run = time.monotonic()
     selected_ids = {t["id"] for t in selected}
-    failed = {tid for tid, s in state.items() if not tid.startswith("_") and s != "ok" and tid not in selected_ids}
+    failed = {
+        tid for tid, s in state.items()
+        if not tid.startswith("_") and s not in ("ok", "paused") and tid not in selected_ids
+    }
     results, skipped = {}, []
     remaining, running = list(selected), {}
     progress = (threading.Lock(), [0], len(selected))
     state_lock = threading.Lock()
     stop_hb = threading.Event()
+    stop_reason = None
+    pause_waits = []
     start_heartbeat(stop_hb, lambda: (progress[1][0], progress[2]))
     try:
         with ThreadPoolExecutor(max_workers=max(1, parallel)) as ex:
             while remaining or running:
-                changed = True
-                while changed:
-                    changed = False
+                if not stop_reason:
+                    changed = True
+                    while changed:
+                        changed = False
+                        for t in list(remaining):
+                            if any(d in failed for d in t.get("depends_on", [])):
+                                bad = next(d for d in t.get("depends_on", []) if d in failed)
+                                remaining.remove(t)
+                                skipped.append(t["id"])
+                                failed.add(t["id"])
+                                with progress[0]:
+                                    progress[1][0] += 1
+                                    d_now = progress[1][0]
+                                log(f"[{t['id']}] SKIPPED (blocked by failed dep: {bad}) [{d_now}/{progress[2]}]")
+                                changed = True
                     for t in list(remaining):
-                        if any(d in failed for d in t.get("depends_on", [])):
-                            bad = next(d for d in t.get("depends_on", []) if d in failed)
-                            remaining.remove(t)
-                            skipped.append(t["id"])
-                            failed.add(t["id"])
-                            with progress[0]:
-                                progress[1][0] += 1
-                                d_now = progress[1][0]
-                            log(f"[{t['id']}] SKIPPED (blocked by failed dep: {bad}) [{d_now}/{progress[2]}]")
-                            changed = True
-                for t in list(remaining):
-                    if len(running) >= parallel:
-                        break
-                    if any(d in selected_ids and d not in results for d in t.get("depends_on", [])):
-                        continue
-                    remaining.remove(t)
-                    running[ex.submit(run_one, t, by_id, router, cfg, spec, contract, run_dir, stats, progress,
-                                      template_rules, tasks, state, state_lock, force_build)] = t
+                        if len(running) >= parallel:
+                            break
+                        if any(d in selected_ids and d not in results for d in t.get("depends_on", [])):
+                            continue
+                        remaining.remove(t)
+                        running[ex.submit(run_one, t, by_id, router, cfg, spec, contract, run_dir, stats, progress,
+                                          template_rules, tasks, state, state_lock, force_build)] = t
                 if not running:
                     break
                 done, _ = wait(list(running), return_when=FIRST_COMPLETED)
@@ -2192,8 +2528,14 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
                                 del pe[t["id"]]
                                 if not pe:
                                     del state["_playtest_errors"]
+                        elif r["status"] == "paused":
+                            stop_reason = stop_reason or "exhausted"
+                            if r.get("pause_wait_s") is not None:
+                                pause_waits.append(float(r["pause_wait_s"]))
                         else:
                             failed.add(t["id"])
+                        if r.get("studio_stop"):
+                            stop_reason = "studio"
                         for oid, err_lines in (r.get("other_task_log_errors") or {}).items():
                             state[oid] = "needs_review"
                             pe = state.setdefault("_playtest_errors", {})
@@ -2213,16 +2555,118 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
     finally:
         stop_hb.set()
     ordered = [results[t["id"]] for t in selected if t["id"] in results]
-    return ordered, skipped, time.monotonic() - t_run
+    min_pause_wait = min(pause_waits) if pause_waits else None
+    return ordered, skipped, time.monotonic() - t_run, stop_reason, min_pause_wait
+
+
+def git_checkpoint(phase_id, root=ROOT):
+    """Stage only src/, studio/, and spec/ and create a local commit 'phase N'. Never push."""
+    stage_dirs = [d for d in ("src", "studio", "spec") if (root / d).exists()]
+    if not stage_dirs:
+        return False
+    r_add = subprocess.run(["git", "add", "--", *stage_dirs], cwd=root, capture_output=True, text=True)
+    if r_add.returncode != 0:
+        log(f"WARNING: git add failed during checkpoint for phase {phase_id}: {r_add.stderr.strip()}")
+        return False
+    r_diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=root)
+    if r_diff.returncode == 0:
+        log(f"[checkpoint] phase {phase_id}: nothing to commit")
+        return True
+    r_commit = subprocess.run(["git", "commit", "-m", f"phase {phase_id}"], cwd=root, capture_output=True, text=True)
+    if r_commit.returncode != 0:
+        log(f"WARNING: git commit failed during checkpoint for phase {phase_id}: {r_commit.stderr.strip()}")
+        return False
+    log(f"[checkpoint] committed 'phase {phase_id}'")
+    return True
+
+
+def run_phases(phases, selected, by_id, state, router, cfg, spec, run_dir, parallel, stats=None,
+               template_rules="", tasks=(), force_build=False, checkpoint=False, root=ROOT, sleep_fn=time.sleep):
+    """Run selected tasks phase by phase, waiting on cooldowns up to phases.max_wait_minutes or stopping cleanly."""
+    t_all = time.monotonic()
+    max_wait_s = float((cfg.get("phases") or {}).get("max_wait_minutes", DEFAULT_PHASES_MAX_WAIT_MINUTES)) * 60.0
+    total_waited_s = 0.0
+    all_results = []
+    all_skipped = []
+    phase_runs = []
+    stop_reason = None
+
+    by_phase = {}
+    for t in selected:
+        by_phase.setdefault(task_phase(t), []).append(t)
+
+    for p in phases:
+        ph_id = p["id"]
+        ph_tasks = by_phase.get(ph_id, [])
+        if not ph_tasks:
+            continue
+        contract, _ = load_contract_for_phase(ph_id, phases, root=root)
+        ph_results_by_id = {}
+        ph_skipped = []
+        remaining_ph = list(ph_tasks)
+
+        while remaining_ph:
+            ordered, skipped, _, ph_stop, min_wait = run_all(
+                remaining_ph, by_id, state, router, cfg, spec, contract, run_dir, parallel,
+                stats=stats, template_rules=template_rules, tasks=tasks, force_build=force_build,
+            )
+            for r in ordered:
+                ph_results_by_id[r["id"]] = r
+            for sid in skipped:
+                if sid not in ph_skipped:
+                    ph_skipped.append(sid)
+
+            if ph_stop == "exhausted":
+                wait_s = (min_wait or 0.0) + 0.05
+                if min_wait is not None and total_waited_s + wait_s <= max_wait_s:
+                    log(f"[phase {ph_id}] pool exhausted; waiting {wait_s:.0f}s (max {max_wait_s:.0f}s)...")
+                    sleep_fn(wait_s)
+                    total_waited_s += wait_s
+                    remaining_ph = [t for t in ph_tasks if state.get(t["id"]) not in ("ok", "failed", "needs_review")
+                                    and t["id"] not in ph_skipped]
+                    continue
+                stop_reason = "exhausted"
+                break
+            if ph_stop == "studio":
+                stop_reason = "studio"
+                break
+            break
+
+        ph_results = [ph_results_by_id[t["id"]] for t in ph_tasks if t["id"] in ph_results_by_id]
+        all_results.extend(ph_results)
+        all_skipped.extend(ph_skipped)
+        phase_runs.append({"phase": p, "results": ph_results, "skipped": ph_skipped})
+
+        n_ok = sum(1 for r in ph_results if r["status"] == "ok")
+        n_failed = sum(1 for r in ph_results if r["status"] == "failed")
+        n_review = sum(1 for r in ph_results if r["status"] == "needs_review")
+        n_skipped = len(ph_skipped)
+        print(f"phase {ph_id}: {n_ok} ok, {n_failed} failed, {n_review} needs_review, {n_skipped} skipped.")
+
+        if stop_reason:
+            REPORTS_DIR.mkdir(exist_ok=True)
+            STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            print("resume with the same command")
+            break
+
+        map_p, cg_p = generate_guides(root, tasks=tasks)
+        log(f"[phase {ph_id}] guides updated: {map_p}, {cg_p}")
+        if checkpoint:
+            git_checkpoint(ph_id, root=root)
+
+    return all_results, all_skipped, time.monotonic() - t_all, phase_runs, stop_reason
 
 
 def write_report(results, run_dir, skipped, router,
                  contract_status="not run", contract_errors=(), contract_warnings=(), force_build=False,
-                 tasks=(), state=None):
+                 tasks=(), state=None, phase_runs=None, context_warn_chars=DEFAULT_CONTEXT_WARN_CHARS,
+                 stop_reason=None):
     lines = [f"# Pipeline report {run_dir.name}", ""]
     ok = [r for r in results if r["status"] == "ok"]
     lines.append(f"{len(ok)}/{len(results)} tasks passed checks. Skipped (blocked by failed deps): "
                  f"{', '.join(skipped) if skipped else 'none'}")
+    if stop_reason:
+        lines.append(f"Run stopped cleanly ({stop_reason}). Resume with the same command.")
     total_errors = len(contract_errors) + sum(r.get("template_error_count", 0) for r in results)
     total_warnings = (
         len(contract_warnings)
@@ -2236,6 +2680,12 @@ def write_report(results, run_dir, skipped, router,
         f"Template checks summary: {total_errors} ERROR(s), {total_warnings} WARNING(s). "
         f"check_contract_modules: {contract_status}.{forced_msg}"
     )
+    long_ctx = [r for r in results if r.get("context_chars", 0) > context_warn_chars]
+    if long_ctx:
+        lines.append(
+            f"Long context (> {context_warn_chars} chars): "
+            + ", ".join(f"{r['id']} ({r['context_chars']} chars)" for r in long_ctx)
+        )
     untested = find_tasks_without_test(tasks, root=ROOT)
     lines.append(f"Tasks without a test: {', '.join(untested) if untested else 'none'}")
     gaps = [r["foundation_gap"] for r in results if r.get("foundation_gap")]
@@ -2254,18 +2704,19 @@ def write_report(results, run_dir, skipped, router,
     if any("NO CHECKERS INSTALLED" in n for r in results for n in r["notes"]):
         lines += ["", "**WARNING: no checkers were installed, so 'ok' below only means the model "
                   "returned the right file blocks. Nothing was parsed or linted.**"]
-    for r in results:
+
+    def append_task_lines(r):
         lits = r.get("literal_warnings") or []
         vu_warns = r.get("values_used_warnings") or []
         ldr_warns = r.get("loader_warnings") or []
         pt_warns = r.get("playtest_log_warnings") or []
-        lines += ["", f"## {r['id']} - {r['status'].upper()}",
-                  f"- target: {r['target']}, attempts: {r['attempts']}",
-                  f"- served by: {'; '.join(r['served_by']) or 'nothing (no model answered)'}",
-                  f"- files: {', '.join(r['files']) or 'none written'}",
-                  f"- header check: {r.get('header_check', 'not run')}",
-                  f"- config check: {r.get('config_check', 'not run')}",
-                  f"- literal warnings: {len(lits)}"]
+        lines.extend(["", f"### {r['id']} - {r['status'].upper()}",
+                      f"- target: {r['target']}, attempts: {r['attempts']}, context_chars: {r.get('context_chars', 0)}",
+                      f"- served by: {'; '.join(r['served_by']) or 'nothing (no model answered)'}",
+                      f"- files: {', '.join(r['files']) or 'none written'}",
+                      f"- header check: {r.get('header_check', 'not run')}",
+                      f"- config check: {r.get('config_check', 'not run')}",
+                      f"- literal warnings: {len(lits)}"])
         for lw in lits[:5]:
             lines.append(f"  - {lw}")
         for vw in vu_warns:
@@ -2282,11 +2733,36 @@ def write_report(results, run_dir, skipped, router,
             lines.append(f"- playtest log scan: {r.get('playtest_log_scan', 'not run')}")
             for pw in pt_warns:
                 lines.append(f"- note: playtest log WARNING: {pw}")
-        lines += ["- summary:", "", "  " + r["summary"].replace("\n", "\n  ")]
+        lines.extend(["- summary:", "", "  " + r["summary"].replace("\n", "\n  ")])
         for n in r["notes"]:
             lines.append(f"- note: {n}")
         if r["errors"]:
-            lines += ["- unresolved errors:", "", "```", "\n\n".join(r["errors"]), "```"]
+            lines.extend(["- unresolved errors:", "", "```", "\n\n".join(r["errors"]), "```"])
+
+    if phase_runs:
+        for pr in phase_runs:
+            ph = pr["phase"]
+            ph_res = pr["results"]
+            ph_skip = pr["skipped"]
+            ph_ok = sum(1 for r in ph_res if r["status"] == "ok")
+            ph_fld = sum(1 for r in ph_res if r["status"] == "failed")
+            ph_rev = sum(1 for r in ph_res if r["status"] == "needs_review")
+            ph_psd = sum(1 for r in ph_res if r["status"] == "paused")
+            rounds = sum(max(0, r.get("attempts", 0) - 1) for r in ph_res)
+            models_used = sorted({s.split(" ")[0] for r in ph_res for s in r.get("served_by", []) if s})
+            lines.extend([
+                "",
+                f"## Phase {ph['id']}: {ph['name']}",
+                f"- results: {ph_ok} ok, {ph_fld} failed, {ph_rev} needs_review, {ph_psd} paused, {len(ph_skip)} skipped",
+                f"- retry rounds: {rounds}",
+                f"- models used: {', '.join(models_used) if models_used else 'none'}",
+            ])
+            for r in ph_res:
+                append_task_lines(r)
+    else:
+        for r in results:
+            append_task_lines(r)
+
     for oid in extra_review:
         lines += [
             "",
@@ -2299,6 +2775,13 @@ def write_report(results, run_dir, skipped, router,
             "```",
         ]
     lines += ["", "## Model usage after this run", "", "```", router.format_status(), "```"]
+    manual = []
+    for pr in (phase_runs or ()):
+        ph = pr["phase"]
+        for mc in ph.get("manual_checks") or ():
+            manual.append(f"- [ ] (Phase {ph['id']}) {mc}")
+    lines += ["", "## Manual checks"] + (manual if manual else ["- none"])
+    lines.append(f"\nTasks without a test: {', '.join(untested) if untested else 'none'}")
     lines += ["", "## Playtest notes (fill in, then send this report back to the planner)",
               "- Output/errors from Studio:", "- What did not behave as expected:", ""]
     text = "\n".join(lines)
@@ -2360,7 +2843,11 @@ def main():
     ap.add_argument("--guides", action="store_true", help="regenerate docs/MAP.md and docs/CHANGE_GUIDE.md")
     ap.add_argument("--force-build", action="store_true",
                     help="send studio_exec build scripts with local FORCE_REBUILD = true without changing disk files")
-    args = ap.parse_args()
+    ap.add_argument("--phase", type=int, help="run only phase N")
+    ap.add_argument("--through", type=int, help="run phases 1 through N")
+    ap.add_argument("--from-phase", type=int, dest="from_phase", help="start at phase N")
+    ap.add_argument("--checkpoint", action="store_true",
+                    help="after each completed phase, git add src/ studio/ spec/ and commit 'phase N' locally")
     args = ap.parse_args()
 
     load_env()
@@ -2383,7 +2870,7 @@ def main():
             print(f"pool {name}: {' -> '.join(p['entries'])} (strategy {p.get('strategy', 'priority')})")
         return
 
-    tasks = order_tasks(read_json(TASKS_PATH)["tasks"])
+    phases, tasks = load_plan(TASKS_PATH)
     by_id = {t["id"]: t for t in tasks}
     state = read_json(STATE_PATH) if STATE_PATH.exists() else {}
 
@@ -2399,39 +2886,63 @@ def main():
         return 0
 
     if args.list:
-        for t in tasks:
-            print(f"{state.get(t['id'], 'pending'):8} {t['id']:24} target={target_of(t, cfg)} "
-                  f"deps={t.get('depends_on', [])}")
+        for p in phases:
+            ph_tasks = [t for t in tasks if task_phase(t) == p["id"]]
+            print(f"Phase {p['id']}: {p['name']} ({len(ph_tasks)} tasks)")
+            for t in ph_tasks:
+                print(f"  {state.get(t['id'], 'pending'):8} {t['id']:24} target={target_of(t, cfg)} "
+                      f"deps={t.get('depends_on', [])}")
         return
 
-    selected = [t for t in tasks if (not args.task or t["id"] in args.task)
+    def phase_allowed(ph_id):
+        if args.phase is not None and ph_id != args.phase:
+            return False
+        if args.through is not None and ph_id > args.through:
+            return False
+        if args.from_phase is not None and ph_id < args.from_phase:
+            return False
+        return True
+
+    selected_phases = [p for p in phases if phase_allowed(p["id"])]
+    selected = [t for t in tasks if phase_allowed(task_phase(t))
+                and (not args.task or t["id"] in args.task)
                 and (args.force or args.task or state.get(t["id"]) != "ok")]
-    spec, contract = read_text(SPEC_PATH), read_text(CONTRACT_PATH)
-    if "TODO" in contract:
-        print("WARNING: CONTRACT.md still contains TODO markers. Workers will guess; fix it first.")
+    spec = read_text(SPEC_PATH)
+    max_ph = max((p["id"] for p in selected_phases), default=1)
+    contract, _ = load_contract_for_phase(max_ph, phases, root=ROOT)
+    todo_files = check_todo_in_contracts(phases, root=ROOT)
+    if todo_files:
+        print(f"WARNING: Contract file(s) still contain TODO markers ({', '.join(todo_files)}). Workers will guess; fix first.")
     check_output_conflicts(tasks)
     warn_checkers()
     parallel = args.parallel or cfg.get("router", {}).get("max_parallel", 3)
+    context_warn_chars = int(cfg.get("context_warn_chars", DEFAULT_CONTEXT_WARN_CHARS))
 
     if args.dry_run:
         template_rules = load_template_rules()
-        c_status, c_errs, c_warns = check_contract_modules(tasks, contract)
+        c_status, c_errs, c_warns = check_contract_modules_phased(tasks, phases, root=ROOT)
         for w in c_warns:
             log(f"WARNING: {w}")
         if c_errs:
             raise SystemExit("\n".join(c_errs))
         lv = waves(selected)
-        for t in selected:
-            keys, pool = router.resolve(target_of(t, cfg))
-            usable = [k for k in keys if router.entries[k].static_reason is None]
-            ctx = gather_context(t, by_id)
-            size = len(SYSTEM_RULES) + len(template_rules) + len(spec) + len(contract) + len(build_user_prompt(t, ctx))
-            kind = "pool" if pool is not None else "model"
-            print(f"{t['id']}: wave {lv[t['id']]}, {kind}={target_of(t, cfg)} entries={keys} usable={usable}, "
-                  f"~{size // 4} prompt tokens, outputs={t['outputs']}")
-            for k in keys:
-                if router.entries[k].static_reason:
-                    print(f"    {k}: {router.entries[k].static_reason}")
+        for p in selected_phases:
+            ph_sel = [t for t in selected if task_phase(t) == p["id"]]
+            ph_contract, _ = load_contract_for_phase(p["id"], phases, root=ROOT)
+            print(f"=== Phase {p['id']}: {p['name']} ({len(ph_sel)} task(s)) ===")
+            for t in ph_sel:
+                keys, pool = router.resolve(target_of(t, cfg))
+                usable = [k for k in keys if router.entries[k].static_reason is None]
+                ctx = gather_context(t, by_id)
+                ctx_len = sum(len(v) for v in ctx.values())
+                size = len(SYSTEM_RULES) + len(template_rules) + len(spec) + len(ph_contract) + len(build_user_prompt(t, ctx))
+                kind = "pool" if pool is not None else "model"
+                warn_s = " [LONG CONTEXT]" if ctx_len > context_warn_chars else ""
+                print(f"{t['id']}: wave {lv[t['id']]}, {kind}={target_of(t, cfg)} entries={keys} usable={usable}, "
+                      f"~{size // 4} prompt tokens (context={ctx_len} chars{warn_s}), outputs={t['outputs']}")
+                for k in keys:
+                    if router.entries[k].static_reason:
+                        print(f"    {k}: {router.entries[k].static_reason}")
         print(f"check_contract_modules: {c_status}")
         print(f"max parallel tasks: {parallel}")
         return
@@ -2447,32 +2958,34 @@ def main():
         return 0
 
     template_rules = load_template_rules()
-    c_status, c_errs, c_warns = check_contract_modules(tasks, contract)
+    c_status, c_errs, c_warns = check_contract_modules_phased(tasks, phases, root=ROOT)
     for w in c_warns:
         log(f"WARNING: {w}")
     if c_errs:
         raise SystemExit("\n".join(c_errs))
 
     run_dir = make_run_dir()
-    results, skipped, elapsed = run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel,
-                                        stats=stats, template_rules=template_rules, tasks=tasks,
-                                        force_build=args.force_build)
+    results, skipped, elapsed, phase_runs, stop_reason = run_phases(
+        selected_phases, selected, by_id, state, router, cfg, spec, run_dir, parallel,
+        stats=stats, template_rules=template_rules, tasks=tasks,
+        force_build=args.force_build, checkpoint=args.checkpoint, root=ROOT,
+    )
     write_report(results, run_dir, skipped, router,
                  contract_status=c_status, contract_errors=c_errs, contract_warnings=c_warns,
-                 force_build=args.force_build, tasks=tasks, state=state)
+                 force_build=args.force_build, tasks=tasks, state=state,
+                 phase_runs=phase_runs, context_warn_chars=context_warn_chars, stop_reason=stop_reason)
     write_studio_handoff(tasks, results, run_dir)
-    if any(r.get("files_changed") for r in results):
-        map_p, cg_p = generate_guides(ROOT, tasks=tasks)
-        print(f"Guides: {map_p}, {cg_p}")
     n_ok = sum(1 for r in results if r["status"] == "ok")
     rev = [r["id"] for r in results if r["status"] == "needs_review"]
     fld = [r["id"] for r in results if r["status"] == "failed"]
+    psd = [r["id"] for r in results if r["status"] == "paused"]
     gaps = [r["foundation_gap"] for r in results if r.get("foundation_gap")]
     print(
         f"\nSummary: {n_ok}/{len(selected)} ok, {len(rev)} needs_review"
         + (f" ({', '.join(rev)})" if rev else "")
         + f", {len(fld)} failed"
         + (f" ({', '.join(fld)})" if fld else "")
+        + (f", {len(psd)} paused ({', '.join(psd)})" if psd else "")
         + f", {len(skipped)} skipped"
         + (f" ({', '.join(skipped)})" if skipped else "")
         + f" in {elapsed:.1f}s"

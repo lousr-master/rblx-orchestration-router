@@ -3,13 +3,12 @@
 FILE: src/server/tests/VariantEnemyTest.server.luau
 OWNER TASK: variants-enemy
 KIND: test
-PURPOSE: Verifies Chase and Shoot enemy behavior variants during PipelineTestMode.
-USES: Config, EnemyCatalog, EnemyFactory, Variants, Players, ServerScriptService, Workspace
+PURPOSE: Implements two enemy behavior variants (Chase and Shoot) and their test script for the Wave Survival template.
+USES: Config, Catalog/Enemies, EnemyFactory, Variants
 VALUES USED: none
-HOW TO CHANGE: Adjust test timeouts or distances in test functions.
-HOW TO ADD: Add new test cases to the tests list.
+HOW TO CHANGE: Edit Chase.luau or Shoot.luau to modify enemy AI logic (movement, targeting, projectile behavior). Adjust test timeouts or distances in VariantEnemyTest.server.luau.
+HOW TO ADD: Create new variant ModuleScripts in src/shared/Variants/ for additional enemy behaviors; they will be auto-loaded by the Variants registry.
 ]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")

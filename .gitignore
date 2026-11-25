@@ -6,3 +6,7 @@ __pycache__/
 *.rbxl.lock
 *.rbxlx.lock
 roblox.yml
+!.env.example
+globalTypes.d.luau
+*.pyc
+.freebuff/

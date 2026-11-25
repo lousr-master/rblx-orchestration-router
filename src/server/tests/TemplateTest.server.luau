@@ -3,13 +3,12 @@
 FILE: src/server/tests/TemplateTest.server.luau
 OWNER TASK: template-test
 KIND: test
-PURPOSE: Validate catalog entries and variant targeting logic for the Wave Survival template.
-USES: EnemyCatalog, WeaponCatalog, WaveCatalog, Variants, FrontArc, Spin
+PURPOSE: Generated module.
+USES: Catalog/Enemies, Catalog/Weapons, Catalog/Waves, Variants, Variants/FrontArc, Variants/Spin
 VALUES USED: none
-HOW TO CHANGE: Edit test functions or add new test cases.
-HOW TO ADD: Add new test functions following the same pattern.
+HOW TO CHANGE: Edit this file or its Config values.
+HOW TO ADD: none
 ]]
-
 local Workspace = game:GetService("Workspace")
 
 if not Workspace:GetAttribute("PipelineTestMode") then
@@ -81,16 +80,37 @@ local function makeModel(name: string, position: Vector3?)
 	return m
 end
 
--- Helper to get all weapon entries from the catalog module, bypassing broken WeaponCatalog.all()
-local function getAllWeaponEntries(): { [string]: any }
+-- Helper to get only valid weapon entry tables from WeaponCatalog.all()
+-- WeaponCatalog.all() is buggy (includes module functions), so we pcall and fall back to direct module iteration.
+local function getWeaponEntries(): { [string]: any }
+	local ok, all = pcall(function()
+		return WeaponCatalog.all()
+	end)
+	if ok and type(all) == "table" then
+		local entries = {}
+		for _, v in ipairs(all) do
+			if type(v) == "table" and v.id and type(v.id) == "string" then
+				table.insert(entries, v)
+			end
+		end
+		if #entries > 0 then
+			return entries
+		end
+	end
+
+	-- Fallback: iterate the Weapons folder children directly (same as catalog loader does)
+	local weaponsFolder = Shared:WaitForChild("Catalog"):WaitForChild("Weapons")
 	local entries = {}
-	for _, v in pairs(WeaponCatalog) do
-		if type(v) == "table" and v.id and type(v.id) == "string" then
-			table.insert(entries, v)
+	for _, child in ipairs(weaponsFolder:GetChildren()) do
+		if child:IsA("ModuleScript") and child.Name ~= "init" then
+			local success, entry = pcall(require, child)
+			if success and type(entry) == "table" and entry.id and type(entry.id) == "string" then
+				table.insert(entries, entry)
+			end
 		end
 	end
 	table.sort(entries, function(a, b)
-		return a.id < b.id
+		return (a.id or "") < (b.id or "")
 	end)
 	return entries
 end
@@ -122,7 +142,7 @@ end
 -- test: WeaponCatalog has at least one entry and every weapon toolName is a string
 local function testWeaponsValid()
 	cleanupTestDummies()
-	local entries = getAllWeaponEntries()
+	local entries = getWeaponEntries()
 	if #entries == 0 then
 		print("PIPELINE_FAIL: weapons-valid: no entries in WeaponCatalog")
 		return

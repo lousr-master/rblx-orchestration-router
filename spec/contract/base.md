@@ -41,6 +41,7 @@ Use these forms. Never write a path with slashes in WaitForChild. Never require 
 | Chase | src/shared/Variants/Chase.luau | Enemy behavior (used by Chaser) |
 | Shoot | src/shared/Variants/Shoot.luau | Enemy behavior (used by Shooter) |
 | EnemyFactory | src/shared/EnemyFactory.luau | EnemyFactory.create(entry, wave): Model |
+| CombatFeedback | src/client/CombatFeedback.client.luau | LocalScript. Shows the hit flash and the hitmarker. |
 
 ## Catalog interface (all three loaders)
 get(id) returns the entry or nil. all() returns a list in a fixed order (waves: by wave order). WaveCatalog also has count(). A bad entry prints one message with file and field and is skipped; the others still load.
@@ -60,7 +61,7 @@ Workspace attributes, written only by WaveService: Wave (number, 0 before the fi
 ## Config names (exact; the task config defines every one of these, other tasks only read them as Config.NAME)
 - Shared file: ARENA_NAME, PLAYER_SPAWN_NAME, ENEMY_SPAWNS_NAME, ENEMIES_FOLDER_NAME, WEAPONS_FOLDER_NAME, ENEMY_MODELS_FOLDER_NAME, TAG_ENEMY_SPAWN, TAG_ENEMY, ATTR_ENEMY_ID, ATTR_WAVE, ATTR_ENEMIES_LEFT, ATTR_STATE, STATE_WAITING, STATE_IN_WAVE, STATE_INTERMISSION, STATE_WON, STATE_LOST, WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME, STAT_KILLS
 - Wave file: FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS, TEXT_WAITING, TEXT_IN_WAVE, TEXT_INTERMISSION, TEXT_WON, TEXT_LOST, WAVE_LABEL_FORMAT, ENEMIES_LABEL_FORMAT
-- Combat file: STARTING_WEAPONS
+- Combat file: STARTING_WEAPONS, HIT_FLASH_COLOR, KILL_FLASH_COLOR, HIT_FLASH_SECONDS, KILL_FLASH_SECONDS, HITMARKER_SIZE, HITMARKER_SECONDS, HITMARKER_COLOR
 The task config may add more names. No other task may use a Config name that is not in this list or defined by the task config. If a task needs a new shared name, the name is added to this list first.
 
 ## Build script
@@ -83,3 +84,4 @@ Quiet-state rules:
 - CoreTest: wave-starts, enemy-count-matches, kill-updates-count, enemy-chases-player
 - CombatTest: sword-given-on-spawn, sword-damages-enemy-in-range, sword-ignores-enemy-out-of-range, kill-adds-score
 - FullRunTest: game-reaches-won, game-restarts, game-reaches-lost
+- CombatFeedback: no test script. Manual Play check.

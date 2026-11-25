@@ -3,13 +3,12 @@
 FILE: src/server/CombatService.server.luau
 OWNER TASK: weapon-combat
 KIND: core
-PURPOSE: Manages player leaderstats, weapon distribution on spawn, tool activation cooldowns, target hit detection, damage, and kill counts.
-USES: CollectionService, Players, ServerStorage, Shared/Config, Shared/Catalog/Weapons, Shared/Variants
-VALUES USED: STAT_KILLS, STARTING_WEAPONS, WEAPONS_FOLDER_NAME, TAG_ENEMY
-HOW TO CHANGE: Adjust weapon cooldowns or damage in Catalog/Weapons entries or adjust starting weapons list in Config/Combat.
-HOW TO ADD: N/A
+PURPOSE: Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite.
+USES: Config, Catalog/Weapons, Variants
+VALUES USED: TAG_ENEMY, STAT_KILLS, WEAPONS_FOLDER_NAME, STARTING_WEAPONS
+HOW TO CHANGE: To add new starting weapons or tune attack properties, modify `Config.STARTING_WEAPONS` or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in `Config.Combat`.
+HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under `src/shared/Variants/` and reference them in weapon catalog entries.
 ]]
-
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -40,8 +39,8 @@ local function onToolActivated(player: Player, tool: Tool, entry: any)
 		lastAttackTimes[player] = playerCooldowns
 	end
 
-	local weaponId: string = entry.id or tool.Name
-	local cooldown: number = entry.cooldown or 0.5
+	local weaponId: string = if entry and entry.id then entry.id else tool.Name
+	local cooldown: number = if entry and entry.cooldown then entry.cooldown else 0.5
 	local lastTime: number = playerCooldowns[weaponId] or 0
 
 	if now - lastTime < cooldown then
@@ -49,7 +48,7 @@ local function onToolActivated(player: Player, tool: Tool, entry: any)
 	end
 	playerCooldowns[weaponId] = now
 
-	local variantId: string = entry.variant
+	local variantId: string = entry and entry.variant
 	if not variantId then
 		return
 	end
@@ -75,7 +74,7 @@ local function onToolActivated(player: Player, tool: Tool, entry: any)
 		return
 	end
 
-	local damage: number = entry.damage or 0
+	local damage: number = if entry and entry.damage then entry.damage else 0
 	local killsToAdd: number = 0
 
 	for _, targetModel in ipairs(targets) do
@@ -172,6 +171,12 @@ local function setupPlayer(player: Player)
 
 	player.CharacterAdded:Connect(function(character: Model)
 		giveStartingWeapons(player, character)
+	end)
+
+	player:GetPropertyChangedSignal("Character"):Connect(function()
+		if player.Character then
+			giveStartingWeapons(player, player.Character)
+		end
 	end)
 
 	if player.Character then

@@ -1,0 +1,119 @@
+{
+  "merge_notes": {
+    "remove_tasks": ["world-build", "wave-core"],
+    "rename_in_depends_on": {"world-build": "world-build-v2", "wave-core": "wave-core-v2"},
+    "modify_tasks": {
+      "wave-hud": {
+        "phase": 1,
+        "add_depends_on": ["config-large"],
+        "remove_depends_on": ["catalog-waves"],
+        "description_append": "Phase 1 change: the total number of waves comes from the Workspace attribute Config.ATTR_WAVE_TOTAL, not from the wave catalog. Do not require the wave catalog. When the attribute is 0 or missing, the wave label shows only 'Wave N'. Keep every other behavior."
+      }
+    },
+    "check_after_merge": "Search all test scripts and descriptions for the old arena lookup (Config.ARENA_NAME or a direct Workspace.Arena). List the tasks that use it. Each of those tasks gets one description sentence: the arena is the Model named by the Workspace attribute ArenaId inside the arenas folder."
+  },
+  "phases": [
+    {
+      "id": 1,
+      "name": "Foundation",
+      "result": "A player joins a lobby, readies, plays a round of the default mode and arena, and returns to the lobby. Coins, XP and level exist and save.",
+      "contract": "spec/contract/phase1.md",
+      "manual_checks": [
+        "In a normal Play session (not test mode) the lobby shows the Ready button, the mode list and the arena list.",
+        "After Ready, a countdown runs, then the character is in the arena and the wave HUD shows.",
+        "After a win or a loss, the results show for a few seconds, then the character is in the lobby again.",
+        "A player that dies in wave 1 comes back at the start of wave 2; a living player does not reload.",
+        "The HUD shows Wave N / total, and only Wave N when the total is 0."
+      ]
+    }
+  ],
+  "add": [
+    {
+      "id": "config-large",
+      "phase": 1,
+      "title": "Config files for match, remotes and progress",
+      "model": "coder-light",
+      "description": "Write three Config files, each returning a table with the exact names of its list in the contract slice (Config names): src/shared/Config/Match.luau, Remotes.luau and Progress.luau. Do not change Config/init.luau, Shared.luau, Wave.luau or Combat.luau. Defaults: DEFAULT_MODE 'Normal', DEFAULT_ARENA 'Arena', ARENA_SPACING 400, START_COUNTDOWN_SECONDS 5, RESULTS_SECONDS 6, LOBBY_AUTOSTART_SECONDS 60, REMOTE_MIN_INTERVAL 0.2, SAVE_ENABLED true, AUTOSAVE_SECONDS 60, DATASTORE_NAME 'WaveSurvivalProfile1', START_COINS 0. MATCH_LOBBY, MATCH_STARTING, MATCH_ROUND and MATCH_RESULTS are the strings Lobby, Starting, Round and Results. ATTR_MATCH_STATE is 'MatchState', ATTR_MODE_ID 'ModeId', ATTR_ARENA_ID 'ArenaId', ATTR_WAVE_TOTAL 'WaveTotal', ATTR_READY 'Ready', ATTR_VOTE_MODE 'VoteMode', ATTR_VOTE_ARENA 'VoteArena', ATTR_COINS 'Coins', ATTR_XP 'XP', ATTR_LEVEL 'Level'. LOBBY_NAME 'Lobby', LOBBY_SPAWN_NAME 'LobbySpawn', ARENAS_FOLDER_NAME 'Arenas'. REMOTES_FOLDER_NAME 'Remotes'; the remote names are Ready, SelectMode, SelectArena, BuyUpgrade, Notify.",
+      "outputs": ["src/shared/Config/Match.luau", "src/shared/Config/Remotes.luau", "src/shared/Config/Progress.luau"],
+      "depends_on": ["config"]
+    },
+    {
+      "id": "catalog-modes",
+      "phase": 1,
+      "title": "Mode catalog with one entry",
+      "model": "coder-light",
+      "description": "Write the Modes loader and validator (src/shared/Catalog/Modes/init.luau) with the same interface as the other loaders (get, all, count), and one entry, Normal.luau. Normal: id 'Normal', displayName 'Normal', healthMultiplier 1, speedMultiplier 1, damageMultiplier 1, coinMultiplier 1, waveIds the ids of the existing wave entries in order, endless false, endlessGrowth 0. The validator checks the field types, that every id in waveIds exists in the wave catalog, and that endlessGrowth is 0 or above. A bad entry prints one message with the file and the field and is skipped.",
+      "outputs": ["src/shared/Catalog/Modes/init.luau", "src/shared/Catalog/Modes/Normal.luau"],
+      "depends_on": ["config-large", "catalog-waves"]
+    },
+    {
+      "id": "catalog-arenas",
+      "phase": 1,
+      "title": "Arena catalog with one entry",
+      "model": "coder-light",
+      "description": "Write the Arenas loader and validator (src/shared/Catalog/Arenas/init.luau) with the same interface as the other loaders (get, all, count), and one entry, Arena.luau: id 'Arena', displayName 'Courtyard', sizeX 120, sizeZ 120, wallHeight 20, floorColor and wallColor as Color3 values (a dark gray floor, a lighter gray wall), enemySpawnCount 6, props an empty list. The validator checks the field types, and that enemySpawnCount is a whole number from 1 to 12.",
+      "outputs": ["src/shared/Catalog/Arenas/init.luau", "src/shared/Catalog/Arenas/Arena.luau"],
+      "depends_on": ["config-large"]
+    },
+    {
+      "id": "remotes",
+      "phase": 1,
+      "title": "Remote events with checks",
+      "model": "coder-strong",
+      "description": "Write src/server/Modules/Remotes.luau with the functions init, on, dispatch and notify as the contract slice describes them, and the test script src/server/tests/RemotesTest.server.luau. on() ignores a call when validate(payload) is not true, or when the same player used the same remote less than Config.REMOTE_MIN_INTERVAL seconds ago, and runs the handler in pcall. The module never errors on bad input. Tests: remotes-exist (the folder and the five RemoteEvents exist after init) and remote-ignores-bad-payload (call dispatch with a payload of the wrong type: the handler must not run).",
+      "outputs": ["src/server/Modules/Remotes.luau", "src/server/tests/RemotesTest.server.luau"],
+      "depends_on": ["config-large"],
+      "playtest": {"tests": ["remotes-exist", "remote-ignores-bad-payload"]}
+    },
+    {
+      "id": "player-data",
+      "phase": 1,
+      "title": "Player profile, save and load",
+      "model": "coder-strong",
+      "description": "Write src/server/Modules/PlayerData.luau as the contract slice describes it, and the test script src/server/tests/PlayerDataTest.server.luau. A profile is {coins, xp, level, upgrades}; defaults: coins Config.START_COINS, xp 0, level 1, upgrades empty. Load on PlayerAdded; save on PlayerRemoving, every Config.AUTOSAVE_SECONDS, and on BindToClose. The real store uses DataStoreService with the name Config.DATASTORE_NAME and pcall, and retries a failed save a few times. If Config.SAVE_ENABLED is false, or the game is in test mode, a memory store is used. The attributes Config.ATTR_COINS, ATTR_XP and ATTR_LEVEL are set on the player and updated on every change. The module never errors on a store failure. Tests: player-data-defaults, and player-data-fake-store-roundtrip (setStore with a fake store, change a profile, save, load it again, compare).",
+      "outputs": ["src/server/Modules/PlayerData.luau", "src/server/tests/PlayerDataTest.server.luau"],
+      "depends_on": ["config-large"],
+      "playtest": {"tests": ["player-data-defaults", "player-data-fake-store-roundtrip"]}
+    },
+    {
+      "id": "world-build-v2",
+      "phase": 1,
+      "title": "Build script for lobby and arenas, and its test",
+      "model": "coder-light",
+      "description": "Rework of the build script. Carry-over (must stay): builds only what is missing; the force flag rebuilds all; one Tool for each weapon entry in ServerStorage.Weapons; the WaveHud ScreenGui with WaveLabel, EnemiesLabel and StatusLabel in StarterGui; print BUILD_OK as the last line. New: build the lobby (a Model named Config.LOBBY_NAME with a floor and a SpawnLocation named Config.LOBBY_SPAWN_NAME) and, in a Folder named Config.ARENAS_FOLDER_NAME, one Model for each arena entry as the contract slice describes (floor, four walls, a SpawnLocation named Config.PLAYER_SPAWN_NAME, a Folder named Config.ENEMY_SPAWNS_NAME with enemySpawnCount tagged parts). Size and colors come from the entry. If an old Model named Config.ARENA_NAME exists directly in Workspace, delete it. The script may require the Arenas catalog from ReplicatedStorage. The test script checks the build.",
+      "outputs": ["studio/build/WorldBuild.luau", "src/server/tests/WorldTest.server.luau"],
+      "depends_on": ["config-large", "catalog-weapons", "catalog-arenas"],
+      "studio_exec": {"script": "studio/build/WorldBuild.luau"},
+      "playtest": {"tests": ["world-has-lobby", "world-has-arenas", "world-has-spawns", "world-has-weapon-tools", "world-has-hud"]}
+    },
+    {
+      "id": "match-service",
+      "phase": 1,
+      "title": "Match flow: lobby, countdown, round, results",
+      "model": "coder-strong",
+      "description": "Write src/server/MatchService.server.luau and the test script src/server/tests/MatchTest.server.luau. Set Players.CharacterAutoLoads to false. Call Remotes.init() and connect Ready, SelectMode and SelectArena with Remotes.on (validators: a boolean, and a string that exists in the catalog; the handler works only while MatchState is Lobby). Follow the Flow section of the contract slice exactly: states, votes, RespawnLocation, moving living characters, results, return to the lobby, and the test mode rules. Write the Workspace attributes ModeId and ArenaId, and the player attributes Ready, VoteMode and VoteArena. Load characters in the lobby for players that have none. Do not run waves: WaveService does that. Tests: match-reaches-round (in test mode MatchState becomes Round within 10 s), modes-valid and arenas-valid (every entry in the two catalogs passes its validator), match-uses-default-ids (ModeId and ArenaId equal the defaults). The test must not kill players or end the round.",
+      "outputs": ["src/server/MatchService.server.luau", "src/server/tests/MatchTest.server.luau"],
+      "depends_on": ["config-large", "remotes", "player-data", "catalog-modes", "catalog-arenas", "world-build-v2"],
+      "playtest": {"tests": ["match-reaches-round", "modes-valid", "arenas-valid", "match-uses-default-ids"]}
+    },
+    {
+      "id": "wave-core-v2",
+      "phase": 1,
+      "title": "Wave state machine for modes and arenas, and its test",
+      "model": "coder-strong",
+      "description": "Rework of the wave service. Carry-over (must stay, with the same tests): the Workspace attributes Wave, EnemiesLeft and State (Waiting, InWave, Intermission, Won, Lost) written only here; enemies spawn at the arena's enemy spawn parts in turn through EnemyFactory and the Enemy tag; the kill count stays correct; at the start of each wave players with no living character are loaded (living players are not reloaded); if every player is dead during a wave the state is Lost and the remaining enemies are removed; a pause after each cleared wave; the quiet-state rules for test mode in the base contract. New: wait until MatchState is Round; read ModeId and ArenaId; take the waves from the mode's waveIds, and multiply each wave's health and speed by the mode's multipliers (the mode's damageMultiplier goes to the enemy entry params that deal damage); write WaveTotal (0 if the mode is endless); in an endless mode repeat the last wave and add endlessGrowth to all multipliers on each repeat; use the enemy spawn parts of the arena Model that has the name ArenaId. After Won or Lost, wait: do not restart. When MatchState becomes Lobby, reset Wave to 0, EnemiesLeft to 0, State to Waiting and remove enemies. Do not move or teleport characters.",
+      "outputs": ["src/server/WaveService.server.luau", "src/server/tests/CoreTest.server.luau"],
+      "depends_on": ["config-large", "catalog-waves", "catalog-modes", "catalog-arenas", "enemy-factory", "variants-enemy", "world-build-v2", "match-service"],
+      "playtest": {"tests": ["wave-starts", "enemy-count-matches", "kill-updates-count", "enemy-chases-player"]}
+    },
+    {
+      "id": "lobby-ui",
+      "phase": 1,
+      "title": "Lobby screen: ready button and votes",
+      "model": "coder-light",
+      "description": "Write src/client/LobbyUi.client.luau, a LocalScript. It creates its own ScreenGui in PlayerGui at runtime (ResetOnSpawn false). It shows only while the Workspace attribute Config.ATTR_MATCH_STATE is Config.MATCH_LOBBY, and also shows the countdown text while it is Config.MATCH_STARTING. Contents: a Ready button that toggles and fires the Ready remote with true or false; one button for each mode in the mode catalog and one for each arena in the arena catalog, which fire SelectMode and SelectArena with the id; the button of the player's current vote is marked (read the player attributes Config.ATTR_VOTE_MODE and ATTR_VOTE_ARENA). Show a short text from the Notify remote for 3 seconds. Use WaitForChild for the remotes folder. Do not use polling loops: react to attribute changes. Use only Config for names and texts.",
+      "outputs": ["src/client/LobbyUi.client.luau"],
+      "depends_on": ["config-large", "catalog-modes", "catalog-arenas", "remotes"]
+    }
+  ]
+}

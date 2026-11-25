@@ -5,6 +5,7 @@ HOW TO USE (for the person)
 2. Give it GAME_STATE.md (what the game already contains).
 3. Tell it your idea in your own words, or fill BRIEF_TEMPLATE.md.
 4. Answer its questions. Copy its three output files into spec/.
+5. For plans with more than 12 tasks or phased layers, read PHASES.md first.
 5. Run: python orchestrate.py --list, then python orchestrate.py --dry-run, then the real run.
 
 ----------------------------------------------------------------------

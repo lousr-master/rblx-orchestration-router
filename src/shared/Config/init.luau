@@ -3,24 +3,24 @@
 FILE: src/shared/Config/init.luau
 OWNER TASK: config
 KIND: core
-PURPOSE: Merges all Config files in this folder into a single module.
-USES: none
-VALUES USED: all Config/*.luau files in this folder
-HOW TO CHANGE: Add new Config files to this folder; they will be merged automatically.
-HOW TO ADD: Create a new ModuleScript in this folder with the same structure as existing Config files.
+PURPOSE: Provides the four Config files for the Wave Survival template, exposing all gameplay values, names, and timing parameters.
+USES: child
+VALUES USED: none
+HOW TO CHANGE: Edit values directly in each Config file; all fields have -- EDIT: comments describing meaning, unit, and normal range.
+HOW TO ADD: Add new Config ModuleScripts to the folder - init.luau merges them automatically. Add new shared names to Shared.luau, new wave timings to Wave.luau, or new combat values to Combat.luau.
 ]]
 local Config = {}
-for _, script in ipairs(script:GetChildren()) do
-	if script:IsA("ModuleScript") and script.Name ~= "init" then
-		local moduleData = require(script)
+for _, child in ipairs(script:GetChildren()) do
+	if child:IsA("ModuleScript") and child.Name ~= "init" then
+		local moduleData = require(child)
 		for key, value in pairs(moduleData) do
 			if Config[key] ~= nil then
 				warn(
 					string.format(
 						"Config name conflict: '%s' defined in both %s and %s",
 						key,
-						script.Name,
-						"init.luau"
+						child.Name,
+						script.Name
 					)
 				)
 			else

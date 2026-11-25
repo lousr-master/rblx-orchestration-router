@@ -3,13 +3,12 @@
 FILE: src/server/tests/CoreTest.server.luau
 OWNER TASK: wave-core
 KIND: test
-PURPOSE: Tests wave state machine transitions, enemy spawning counts, kill updates, and enemy chasing.
-USES: Config, WaveCatalog, Players, Workspace
-VALUES USED: ATTR_STATE, ATTR_WAVE, ATTR_ENEMIES_LEFT, STATE_IN_WAVE, ENEMIES_FOLDER_NAME
-HOW TO CHANGE: Adjust timeout durations or test assertions.
-HOW TO ADD: none
+PURPOSE: Implements the wave state machine (WaveService) and its core test (CoreTest) for the Wave Survival template.
+USES: Config, Catalog/Waves
+VALUES USED: ATTR_WAVE, ATTR_STATE, ATTR_ENEMIES_LEFT, STATE_IN_WAVE, ENEMIES_FOLDER_NAME
+HOW TO CHANGE: Modify WaveService timings (FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS) in Config/Wave.luau. Adjust spawning logic or enemy AI loop interval in WaveService. Update test timeouts or assertions in CoreTest.
+HOW TO ADD: New wave entries are added via Catalog/Waves; WaveService automatically picks them up. New enemy behaviors require a variant in Variants/ and an enemy entry referencing it.
 ]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")

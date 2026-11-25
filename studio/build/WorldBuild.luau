@@ -3,11 +3,11 @@
 FILE: studio/build/WorldBuild.luau
 OWNER TASK: world-build
 KIND: build
-PURPOSE: Builds the physical world parts for Wave Survival in Studio Edit mode.
+PURPOSE: Creates Studio-built world arena with floor, walls, spawn points, weapon tools, and HUD, plus a test script that validates their existence and configuration.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit the literal values below to change arena size, colors, tool appearance, or HUD layout.
-HOW TO ADD: Add new parts or tools by following the existing patterns.
+HOW TO CHANGE: Edit WorldBuild.luau for arena geometry, tool sizes/colors, and HUD layout; edit Config files for names and timing values. Add new weapon entries to the Catalog and corresponding Tool creation in the build script.
+HOW TO ADD: Add new test functions in WorldTest.server.luau following the same pattern; add new arena parts in WorldBuild.luau; add new weapon catalog entries.
 ]]
 local FORCE_REBUILD = false
 

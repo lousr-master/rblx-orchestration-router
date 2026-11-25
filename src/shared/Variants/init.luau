@@ -3,13 +3,12 @@
 FILE: src/shared/Variants/init.luau
 OWNER TASK: variants-weapon
 KIND: core
-PURPOSE: Registry for variant modules, finding variants by module file name.
+PURPOSE: Provides the Variants registry module and the two weapon hit style variants (`FrontArc` and `Spin`) for targeting enemies.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Add new variant ModuleScripts into the Variants folder.
-HOW TO ADD: Create a new ModuleScript in src/shared/Variants/ with the variant logic.
+HOW TO CHANGE: To alter hit geometry, edit `FrontArc.luau` (for directional cone calculation) or `Spin.luau` (for radial area calculations).
+HOW TO ADD: Create new variant ModuleScripts inside `src/shared/Variants/`; the `Variants` registry loads them automatically by module file name.
 ]]
-
 local registry: { [string]: any } = {}
 
 local function loadVariants()

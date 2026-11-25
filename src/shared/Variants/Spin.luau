@@ -3,20 +3,15 @@
 FILE: src/shared/Variants/Spin.luau
 OWNER TASK: variants-weapon
 KIND: variant
-PURPOSE: Implements Spin weapon hit style variant targeting all living enemies in range in any direction.
+PURPOSE: Provides the Variants registry module and the two weapon hit style variants (`FrontArc` and `Spin`) for targeting enemies.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Adjust geometry logic if needed for radial range check.
-HOW TO ADD: N/A - this is a variant implementation file.
+HOW TO CHANGE: To alter hit geometry, edit `FrontArc.luau` (for directional cone calculation) or `Spin.luau` (for radial area calculations).
+HOW TO ADD: Create new variant ModuleScripts inside `src/shared/Variants/`; the `Variants` registry loads them automatically by module file name.
 ]]
-
 local Spin = {}
 
-function Spin.findTargets(
-	character: Model,
-	entry: { range: number, [string]: any },
-	enemies: { Model }
-): { Model }
+function Spin.findTargets(character: Model, entry: { [string]: any }, enemies: { Model }): { Model }
 	local targets: { Model } = {}
 	if not character then
 		return targets

@@ -3,13 +3,12 @@
 FILE: src/server/tests/FullRunTest.server.luau
 OWNER TASK: full-run
 KIND: test
-PURPOSE: End-to-end full game test covering winning the game, auto-restarting, and losing when all players die.
-USES: Config, WaveCatalog, Players, Workspace, ServerScriptService
-VALUES USED: ATTR_STATE, ATTR_WAVE, ATTR_ENEMIES_LEFT, STATE_WAITING, STATE_IN_WAVE, STATE_INTERMISSION, STATE_WON, STATE_LOST, ENEMIES_FOLDER_NAME, RESTART_SECONDS, FIRST_WAVE_DELAY
-HOW TO CHANGE: Adjust state waiting timeouts or test step assertions.
-HOW TO ADD: N/A
+PURPOSE: Full game end-to-end test covering win, auto-restart, and loss scenarios for the Wave Survival template.
+USES: Config, Catalog/Waves
+VALUES USED: ATTR_STATE, ATTR_WAVE, STATE_INTERMISSION, STATE_WON, ENEMIES_FOLDER_NAME, RESTART_SECONDS, STATE_WAITING, FIRST_WAVE_DELAY, STATE_IN_WAVE, ATTR_ENEMIES_LEFT, STATE_LOST
+HOW TO CHANGE: Modify timeouts (90s win, RESTART_SECONDS+6 restart, FIRST_WAVE_DELAY+8 next wave, 6s loss) or assertions in the three test functions.
+HOW TO ADD: N/A - this is the final integration test; new gameplay features should add their own test scripts.
 ]]
-
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")

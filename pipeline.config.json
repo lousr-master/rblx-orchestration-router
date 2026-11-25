@@ -2,6 +2,10 @@
   "_note": "Keys go in .env, never here. Free tiers only.",
   "default_model": "coder-strong",
   "max_attempts": 3,
+  "context_warn_chars": 60000,
+  "phases": {
+    "max_wait_minutes": 30
+  },
   "router": {
     "max_parallel": 3,
     "max_wait_s": 300
@@ -33,6 +37,9 @@
         "groq-qwen38",
         "nv-nemotron-ultra",
         "nv-nemotron-super",
+        "nv-kimi-k31-pro",
+        "nv-glm53-flash",
+        "nv-step5",
         "nv-gemma4-31b",
         "nv-minimax-m31",
         "nv-mistral-large4",
@@ -48,6 +55,7 @@
       "entries": [
         "nv-nemotron-lightning",
         "nv-laguna-xs",
+        "nv-glm53-flash",
         "g35-lite",
         "g31-lite",
         "nv-gemma4-31b",
@@ -67,12 +75,15 @@
         "g4-hydrogen",
         "g38-flash",
         "nv-nemotron-ultra",
-        "nv-minimax-m31",
-        "nv-mistral-large4",
         "g36-flash",
         "g3-flash",
         "nv-nemotron-super",
         "openrouter",
+        "nv-kimi-k31-pro",
+        "nv-glm53-flash",
+        "nv-step5",
+        "nv-minimax-m31",
+        "nv-mistral-large4",
         "groq-gpt-oss-120b"
       ],
       "strategy": "priority",
@@ -92,7 +103,7 @@
     "openrouter": {
       "_note": "OpenRouter free model only (id ends in :free). 20 req/min, 50 req/day.",
       "base_url": "https://openrouter.ai/api/v1",
-      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "model": "particle-ai/particle-1:free",
       "api_key_env": "OPENROUTER_API_KEY",
       "temperature": 0.2,
       "max_attempts": 2,
@@ -299,17 +310,6 @@
       },
       "max_in_flight": 2
     },
-    "nv-gemma4-31b": {
-      "base_url": "https://integrate.api.nvidia.com/v1",
-      "model": "google/gemma-4-31b-it",
-      "api_key_env": "NVIDIA_API_KEY",
-      "temperature": 0.2,
-      "max_tokens": 16384,
-      "limits": {
-        "rpm": 35
-      },
-      "max_in_flight": 2
-    },
     "nv-laguna-xs": {
       "base_url": "https://integrate.api.nvidia.com/v1",
       "model": "poolside/laguna-xs-2.1",
@@ -327,6 +327,39 @@
       "api_key_env": "NVIDIA_API_KEY",
       "temperature": 0.2,
       "max_tokens": 16384,
+      "limits": {
+        "rpm": 35
+      },
+      "max_in_flight": 2
+    },
+    "nv-kimi-k31-pro": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.6,
+      "max_tokens": 32768,
+      "limits": {
+        "rpm": 35
+      },
+      "max_in_flight": 2
+    },
+    "nv-glm53-flash": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "z-ai/glm-5.3-flash",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.6,
+      "max_tokens": 32768,
+      "limits": {
+        "rpm": 35
+      },
+      "max_in_flight": 2
+    },
+    "nv-step5": {
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "model": "stepfun-ai/step-5-preview",
+      "api_key_env": "NVIDIA_API_KEY",
+      "temperature": 0.2,
+      "max_tokens": 32768,
       "limits": {
         "rpm": 35
       },

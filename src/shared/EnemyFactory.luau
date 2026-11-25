@@ -3,13 +3,12 @@
 FILE: src/shared/EnemyFactory.luau
 OWNER TASK: enemy-factory
 KIND: core
-PURPOSE: Factory for creating enemy models from catalog entries and wave modifiers.
-USES: Config, ServerStorage
-VALUES USED: TAG_ENEMY, ATTR_ENEMY_ID, ENEMY_MODELS_FOLDER_NAME
-HOW TO CHANGE: Modify createDefaultLook to change the appearance of enemies without custom models.
-HOW TO ADD: none
+PURPOSE: Provides the EnemyFactory module that creates enemy models from catalog entries with wave modifiers, and a test script verifying default look creation and custom model cloning.
+USES: ReplicatedStorage/Shared/Config
+VALUES USED: ENEMY_MODELS_FOLDER_NAME, TAG_ENEMY, ATTR_ENEMY_ID
+HOW TO CHANGE: Modify createDefaultLook in EnemyFactory.luau to adjust default enemy appearance. Add test cases in EnemyFactoryTest.server.luau for additional style fields.
+HOW TO ADD: New enemy types only need catalog entries; the factory handles them automatically. Custom models are added to ServerStorage.EnemyModels with the enemy's id as name.
 ]]
-
 local Config =
 	require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
 local ServerStorage = game:GetService("ServerStorage")

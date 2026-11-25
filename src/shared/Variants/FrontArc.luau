@@ -3,18 +3,17 @@
 FILE: src/shared/Variants/FrontArc.luau
 OWNER TASK: variants-weapon
 KIND: variant
-PURPOSE: Implements FrontArc weapon hit style variant targeting enemies in front of the character within range.
+PURPOSE: Provides the Variants registry module and the two weapon hit style variants (`FrontArc` and `Spin`) for targeting enemies.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Adjust geometry logic if needed for arc calculation.
-HOW TO ADD: N/A - this is a variant implementation file.
+HOW TO CHANGE: To alter hit geometry, edit `FrontArc.luau` (for directional cone calculation) or `Spin.luau` (for radial area calculations).
+HOW TO ADD: Create new variant ModuleScripts inside `src/shared/Variants/`; the `Variants` registry loads them automatically by module file name.
 ]]
-
 local FrontArc = {}
 
 function FrontArc.findTargets(
 	character: Model,
-	entry: { range: number, [string]: any },
+	entry: { [string]: any },
 	enemies: { Model }
 ): { Model }
 	local targets: { Model } = {}

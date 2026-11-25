@@ -3,11 +3,11 @@
 FILE: src/server/tests/WorldTest.server.luau
 OWNER TASK: world-build
 KIND: test
-PURPOSE: Tests that the Studio-built world parts exist and are correctly configured.
-USES: CollectionService, Players, ReplicatedStorage, ServerStorage, StarterGui, Workspace, Config, WeaponCatalog
-VALUES USED: ARENA_NAME, PLAYER_SPAWN_NAME, ENEMY_SPAWNS_NAME, TAG_ENEMY_SPAWN, WEAPONS_FOLDER_NAME, STARTING_WEAPONS, WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME
-HOW TO CHANGE: Add new tests by following the existing pattern.
-HOW TO ADD: Add new test functions and call them in runTests().
+PURPOSE: Creates Studio-built world arena with floor, walls, spawn points, weapon tools, and HUD, plus a test script that validates their existence and configuration.
+USES: Config, Catalog/Weapons
+VALUES USED: STARTING_WEAPONS, ARENA_NAME, PLAYER_SPAWN_NAME, ENEMY_SPAWNS_NAME, TAG_ENEMY_SPAWN, WEAPONS_FOLDER_NAME, WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME
+HOW TO CHANGE: Edit WorldBuild.luau for arena geometry, tool sizes/colors, and HUD layout; edit Config files for names and timing values. Add new weapon entries to the Catalog and corresponding Tool creation in the build script.
+HOW TO ADD: Add new test functions in WorldTest.server.luau following the same pattern; add new arena parts in WorldBuild.luau; add new weapon catalog entries.
 ]]
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -80,7 +80,7 @@ local function isPartWeldedToHandle(handle: BasePart, target: BasePart): boolean
 	return false
 end
 
-local function getWeaponEntries(): ({ { [string]: any } }, string?)
+local function getWeaponEntries(): ({ [string]: any }, string?)
 	local okAll, allResult = pcall(WeaponCatalog.all)
 	if okAll and type(allResult) == "table" and #allResult > 0 then
 		local validEntries: { { [string]: any } } = {}

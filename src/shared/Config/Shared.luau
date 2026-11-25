@@ -3,11 +3,11 @@
 FILE: src/shared/Config/Shared.luau
 OWNER TASK: config
 KIND: values
-PURPOSE: Defines all shared names used across multiple scripts (instances, tags, attributes, state strings).
+PURPOSE: Provides the four Config files for the Wave Survival template, exposing all gameplay values, names, and timing parameters.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit the values directly in this file.
-HOW TO ADD: Add new name constants following the same pattern.
+HOW TO CHANGE: Edit values directly in each Config file; all fields have -- EDIT: comments describing meaning, unit, and normal range.
+HOW TO ADD: Add new Config ModuleScripts to the folder - init.luau merges them automatically. Add new shared names to Shared.luau, new wave timings to Wave.luau, or new combat values to Combat.luau.
 ]]
 -- EDIT: Arena model name in Workspace
 local ARENA_NAME: string = "Arena" -- The main arena model in Workspace

@@ -3,11 +3,11 @@
 FILE: src/shared/Catalog/Enemies/Shooter.luau
 OWNER TASK: catalog-enemies
 KIND: catalog
-PURPOSE: Shooter enemy entry - stands still and shoots projectiles at nearest living player in range.
-USES: Variants.Shoot
+PURPOSE: Provides the enemy catalog loader and two enemy entries (Chaser and Shooter) for the Wave Survival template, with validation and data-driven entries.
+USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit the values below. For variant parameters, see Variants.Shoot.
-HOW TO ADD: Create a new enemy entry file in the Enemies folder.
+HOW TO CHANGE: Edit the -- EDIT: marked values in each entry file or add new enemy ModuleScripts in the Enemies folder following the entry field format.
+HOW TO ADD: Create a new ModuleScript in src/shared/Catalog/Enemies/ with the required fields (id, variant, health, speed, style, params); the loader will automatically validate and include it.
 ]]
 return {
 	id = "Shooter",

@@ -84,7 +84,9 @@ class RouterError(RuntimeError):
 
 
 class Exhausted(RouterError):
-    pass
+    def __init__(self, message, min_wait_s=None):
+        super().__init__(message)
+        self.min_wait_s = min_wait_s
 
 
 class HttpFailure(Exception):
@@ -350,7 +352,8 @@ class Router:
                     self.sleep(BUSY_POLL)
                     continue
                 if not waits or waited + min(waits) > self.max_wait_s:
-                    raise Exhausted(self._explain(target, keys, reasons, notes))
+                    min_wait = min(waits) if waits else None
+                    raise Exhausted(self._explain(target, keys, reasons, notes), min_wait_s=min_wait)
                 w = min(waits) + 0.05
                 self.log(f"[router] '{target}': nothing usable, waiting {w:.0f}s")
                 self.sleep(w)

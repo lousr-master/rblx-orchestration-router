@@ -190,17 +190,17 @@ class TemplateChecksTests(unittest.TestCase):
         )
         self.assertEqual((status_ok, errs_ok), ("pass", []))
 
-        # Missing Config reference and missing VALUES USED -> fail
+        # Missing Config reference in code -> fail (header VALUES USED is no longer checked)
         bad_feat = make_file(
             "src/server/Shop.server.luau", "feat", "core", values="MISSING_VAL",
             body="local y = Config.NO_SUCH\n",
         )
-        hdrs_bad, _ = self.mod.check_headers({"src/server/Shop.server.luau": bad_feat}, expected_owner="feat")
         status_err, errs_bad = self.mod.check_config_references(
-            {"src/server/Shop.server.luau": bad_feat}, hdrs_bad, tasks, {"cfg": "ok"}, root=self.dir
+            {"src/server/Shop.server.luau": bad_feat}, {}, tasks, {"cfg": "ok"}, root=self.dir
         )
         self.assertTrue(status_err.startswith("ERROR"))
-        self.assertEqual(len(errs_bad), 2)
+        self.assertEqual(len(errs_bad), 1)
+        self.assertIn("Config.NO_SUCH", errs_bad[0])
 
         # Fallback to single src/shared/Config.luau
         shutil.rmtree(cfg_dir)
@@ -596,50 +596,63 @@ class TemplateChecksTests(unittest.TestCase):
         self.assertIn("init.luau must have KIND 'core'", errs_bad[0])
 
     # Item 16.3: VALUES USED matches Config.NAME usage
-    def test_values_used_matches_code_item16_3(self):
-        good = make_file("src/shared/Core.luau", "t1", "core", values="A, B", body="return Config.A + Config.B\n")
-        val_skip = make_file("src/shared/Config/S.luau", "t1", "values", values="UNUSED", body="local x = Config.M\n")
-        bld_skip = make_file("studio/build/B.luau", "t1", "build", values="UNUSED", body="local x = Config.M\n")
-        files_ok = {"src/shared/Core.luau": good, "src/shared/Config/S.luau": val_skip, "studio/build/B.luau": bld_skip}
-        hdrs_ok, h_errs = self.mod.check_headers(files_ok, expected_owner="t1")
-        self.assertEqual(h_errs, [])
-        self.assertEqual(self.mod.check_values_used_matches_code(files_ok, hdrs_ok), ([], []))
+    def test_pipeline_header_generation_and_replacement(self):
+        self.assertEqual(self.mod.infer_kind("src/shared/Config/init.luau"), "core")
+        self.assertEqual(self.mod.infer_kind("src/shared/Config/Arena.luau"), "values")
+        self.assertEqual(self.mod.infer_kind("src/shared/Catalog/Enemies/Chaser.luau"), "catalog")
+        self.assertEqual(self.mod.infer_kind("src/shared/Variants/Chase.luau"), "variant")
+        self.assertEqual(self.mod.infer_kind("src/server/tests/WaveTest.server.luau"), "test")
+        self.assertEqual(self.mod.infer_kind("studio/build/World.luau"), "build")
+        self.assertEqual(self.mod.infer_kind("src/client/WaveHud.client.luau"), "core")
 
-        bad = make_file("src/shared/Core.luau", "t1", "core", values="A, UNUSED_V", body="return Config.A + Config.B\n")
-        hdrs_bad, _ = self.mod.check_headers({"src/shared/Core.luau": bad}, expected_owner="t1")
-        errs, warns = self.mod.check_values_used_matches_code({"src/shared/Core.luau": bad}, hdrs_bad)
-        self.assertEqual(len(errs), 1)
-        self.assertIn("Config.B", errs[0])
-        self.assertEqual(len(warns), 1)
-        self.assertIn("UNUSED_V", warns[0])
+        summary = (
+            "PURPOSE: Displays wave status.\n"
+            "HOW TO CHANGE: Edit Config values.\n"
+            "HOW TO ADD: Add new states in Config.\n"
+        )
+        raw_code = (
+            "--!strict\n"
+            'local Config = require(Shared:WaitForChild("Config"))\n'
+            'local Waves = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))\n'
+            "return Config.MAX_WAVES\n"
+        )
+        generated = self.mod.apply_generated_header(
+            "src/client/WaveHud.client.luau", raw_code, "wave-hud", summary
+        )
+        hdr, errs = self.mod.parse_header(
+            generated, expected_path="src/client/WaveHud.client.luau", expected_owner="wave-hud"
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(hdr["KIND"], "core")
+        self.assertEqual(hdr["USES"], "Config, Catalog/Waves")
+        self.assertEqual(hdr["VALUES USED"], "MAX_WAVES")
+        self.assertEqual(hdr["PURPOSE"], "Displays wave status.")
+        self.assertEqual(hdr["HOW TO CHANGE"], "Edit Config values.")
+        self.assertEqual(hdr["HOW TO ADD"], "Add new states in Config.")
 
-        # Warning does not fail task and appears in report
-        cfg_dir = self.dir / "src" / "shared" / "Config"
-        cfg_dir.mkdir(parents=True)
-        (cfg_dir / "S.luau").write_text(
-        make_file(
-            "src/shared/Config/S.luau", "cfg", "values",
-            body="local S = {\n\tA = 1,\n\tUNUSED_V = 2,\n}\nreturn S\n",
-            ),
-        encoding="utf-8",
+        # Replacing an existing worker-written header must not create a second header
+        with_old_hdr = make_file(
+            "src/client/WaveHud.client.luau", "wrong-task", "variant",
+            purpose="Old purpose", uses="OldMod", values="OLD_VAL",
+            body='local Config = require(Shared:WaitForChild("Config"))\nreturn Config.MAX_WAVES\n',
         )
-        (self.dir / "reports").mkdir(exist_ok=True)
-        (self.dir / "reports" / "state.json").write_text(json.dumps({"cfg": "ok"}), encoding="utf-8")
-        warn_reply = (
-            "=== FILE: src/shared/Core.luau ===\n"
-            + make_file("src/shared/Core.luau", "t1", "core", values="A, UNUSED_V", body="return Config.A\n")
-            + "=== END FILE ===\n=== SUMMARY ===\nok\n=== END SUMMARY ==="
+        replaced = self.mod.apply_generated_header(
+            "src/client/WaveHud.client.luau", with_old_hdr, "wave-hud", summary
         )
-        self.mock.script("a", ok(text=warn_reply))
-        self.write_cfg_tasks([
-            {"id": "cfg", "title": "cfg", "description": "d", "outputs": ["src/shared/Config/S.luau"], "depends_on": []},
-            {"id": "t1", "title": "t1", "description": "d", "outputs": ["src/shared/Core.luau"], "depends_on": ["cfg"]},
-        ])
-        r = self.run_orch()
-        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        rep = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
-        self.assertIn("0 ERROR(s), 2 WARNING(s)", rep)
-        self.assertIn("UNUSED_V", rep)
+        self.assertEqual(replaced.count("--[["), 1)
+        hdr2, errs2 = self.mod.parse_header(
+            replaced, expected_path="src/client/WaveHud.client.luau", expected_owner="wave-hud"
+        )
+        self.assertEqual(errs2, [])
+        self.assertEqual(hdr2["PURPOSE"], "Displays wave status.")
+        self.assertEqual(hdr2["VALUES USED"], "MAX_WAVES")
+
+        # run_template_checks does not fail on missing header (6.1 removed)
+        tc = self.mod.run_template_checks(
+            {"src/shared/Core.luau": "--!strict\nreturn {}\n"}, [], {}, root=self.dir
+        )
+        self.assertEqual(tc["header_check"], "generated")
+        self.assertEqual(tc["errors"], [])
 
     # Item 16.4: MAP.md catalog count excludes init.luau
     def test_map_catalog_count_excludes_init_item16_4(self):
@@ -1019,68 +1032,7 @@ class TemplateChecksTests(unittest.TestCase):
 
 
 # Item 19: VALUES USED normalization (strip spaces and single leading Config. prefix)
-    def test_values_used_normalization_item19(self):
-        cfg_dir = self.dir / "src" / "shared" / "Config"
-        cfg_dir.mkdir(parents=True)
-        (cfg_dir / "Arena.luau").write_text(
-            make_file("src/shared/Config/Arena.luau", "cfg", "values",
-                      body="local Arena = {\n\tARENA_NAME = \"Arena\",\n\tSPAWN = 1,\n}\nreturn Arena\n"),
-            encoding="utf-8",
-        )
-        tasks = [
-            {"id": "cfg", "outputs": ["src/shared/Config/Arena.luau"]},
-            {"id": "f1", "outputs": ["src/shared/F1.luau"]},
-            {"id": "f2", "outputs": ["src/shared/F2.luau"]},
-        ]
-        state = {"cfg": "ok"}
 
-        # (a) Config.NAME and NAME give the same passing result (0 errors, 0 warnings)
-        f1_prefixed = make_file("src/shared/F1.luau", "f1", "core",
-                                values=" Config.ARENA_NAME , Config.SPAWN ",
-                                body="return Config.ARENA_NAME, Config.SPAWN\n")
-        f2_plain = make_file("src/shared/F2.luau", "f2", "core",
-                             values="ARENA_NAME, SPAWN",
-                             body="return Config.ARENA_NAME, Config.SPAWN\n")
-        files_a = {"src/shared/F1.luau": f1_prefixed, "src/shared/F2.luau": f2_plain}
-        hdrs_a, h_errs = self.mod.check_headers(files_a)
-        self.assertEqual(h_errs, [])
-        self.assertEqual(self.mod.check_config_references(files_a, hdrs_a, tasks, state, root=self.dir), ("pass", []))
-        self.assertEqual(self.mod.check_values_used_matches_code(files_a, hdrs_a), ([], []))
-
-        # (b) Prefixed undefined name -> 1 ERROR naming it once with prefix and "(read as ...)"
-        f1_bad = make_file("src/shared/F1.luau", "f1", "core", values="Config.NO_SUCH", body="return {}\n")
-        hdrs_b, _ = self.mod.check_headers({"src/shared/F1.luau": f1_bad}, expected_owner="f1")
-        st_b, errs_b = self.mod.check_config_references(
-            {"src/shared/F1.luau": f1_bad}, hdrs_b, tasks, state, root=self.dir
-        )
-        self.assertTrue(st_b.startswith("ERROR"))
-        self.assertEqual(len(errs_b), 1)
-        self.assertIn("'Config.NO_SUCH' (read as NO_SUCH)", errs_b[0])
-        self.assertNotIn("Config.Config.", errs_b[0])
-        vu_errs_b, vu_warns_b = self.mod.check_values_used_matches_code({"src/shared/F1.luau": f1_bad}, hdrs_b)
-        self.assertEqual(vu_errs_b, [])
-        self.assertEqual(len(vu_warns_b), 1)
-        self.assertIn("'Config.NO_SUCH' (read as NO_SUCH)", vu_warns_b[0])
-        self.assertIn("Config.NO_SUCH", vu_warns_b[0])
-        self.assertNotIn("Config.Config.", vu_warns_b[0])
-
-        # (c) "none" stays "none"
-        self.assertEqual(self.mod.parse_values_used_entries("none"), [])
-        f_none = make_file("src/shared/F1.luau", "f1", "core", values="none", body="return {}\n")
-        hdrs_c, _ = self.mod.check_headers({"src/shared/F1.luau": f_none}, expected_owner="f1")
-        self.assertEqual(self.mod.check_config_references(
-            {"src/shared/F1.luau": f_none}, hdrs_c, tasks, state, root=self.dir
-        ), ("pass", []))
-        self.assertEqual(self.mod.check_values_used_matches_code({"src/shared/F1.luau": f_none}, hdrs_c), ([], []))
-
-        # (d) MAP.md lists ARENA_NAME once and does not duplicate it under Config.ARENA_NAME
-        (self.dir / "src" / "shared" / "F1.luau").write_text(f1_prefixed, encoding="utf-8")
-        (self.dir / "src" / "shared" / "F2.luau").write_text(f2_plain, encoding="utf-8")
-        map_p, _ = self.mod.generate_guides(self.dir, tasks=tasks, timestamp="2026-11-23 21:00:00")
-        cfg_section = map_p.read_text(encoding="utf-8").split("## Config Names")[1].split("## Catalogs")[0]
-        self.assertEqual(cfg_section.count("ARENA_NAME"), 1)
-        self.assertNotIn("Config.ARENA_NAME", cfg_section)
-        self.assertIn("- ARENA_NAME (src/shared/Config/Arena.luau): src/shared/F1.luau, src/shared/F2.luau", cfg_section)
 
 
 if __name__ == "__main__":

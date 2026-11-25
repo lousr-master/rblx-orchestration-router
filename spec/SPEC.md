@@ -1,35 +1,44 @@
-# SPEC
+# SPEC (large version)
 
 ## Goal
-Wave Survival, built as a TEMPLATE: a small co-op arena game that works, and that a person can change easily. Players stand in an arena with a weapon. Enemies spawn in waves and attack the players. Players kill them. After the last wave is cleared the players win. If every player is dead during a wave the players lose. After a win or a loss the game restarts by itself. All numbers in this file are defaults, and they go into values or catalog entries.
+Wave Survival Arena, large version, built as a TEMPLATE: a co-op game that works, looks good enough, and that a person can change easily. Players meet in a lobby, vote for a mode and an arena, press Ready, play a round of waves, see the results, and return to the lobby. Coins, experience, level and upgrades are saved. Everything that a person may want to change is a value, a catalog entry or a variant. All numbers in this file are defaults.
 
-## How it works for the player
-- The game starts a few seconds after the first player has a character.
-- Each wave says which enemies appear and how many. Enemies spawn at the six enemy spawn parts, in turn.
-- Players do not respawn during a wave. All characters are loaded at the start of every wave, also for players that joined late. If every player is dead during a wave, the game is lost and the remaining enemies are removed.
-- A short pause after a cleared wave, then the next wave. After the last wave the state is Won.
-- A few seconds after Won or Lost the game resets and starts again.
-- Every player gets the starting weapons (a list in values; default Sword and Whirl) on every spawn, and picks one with the hotbar. The server decides every hit. A kill gives the attacker +1 on the leaderstats value Kills.
-- The HUD shows the wave, the enemies left and the status.
+## Match flow
+- Lobby: players spawn in the lobby, vote for a mode and an arena, and press Ready. The round starts when every player is ready, or after the autostart time when at least one player is ready. The shop is open in the lobby only (phase 3).
+- Starting: a short countdown. Then the characters move to the arena spawn. The winning vote picks the mode and the arena; a tie goes to the first entry in catalog order.
+- Round: waves, as in the current game. Enemies spawn at the arena's enemy spawn parts, in turn. Players that are dead come back at the start of the next wave. Players that are alive are not reloaded. If every player is dead during a wave, the round is lost and the remaining enemies are removed. After a cleared wave there is a short pause, then the next wave. After the last wave the round is won.
+- Results: the result text (won or lost), the kills, and the coins earned, for a few seconds. Then everyone returns to the lobby, healed, with Ready cleared.
+- A player that joins during a round waits in the lobby for the next round.
 
 ## Content (catalogs, one file per entry)
-- Enemies. Defaults: Chaser (walks to the nearest living player and hits it in reach; health 50, speed 10, damage 10, reach 5, cooldown 1 s) and Shooter (stands still and shoots projectiles at the nearest living player in range).
-- Weapons. Defaults: Sword (hits all living enemies within 8 studs that are in front of the player; damage 25; cooldown 0.5 s) and Whirl (hits all living enemies within range, in any direction).
-- Waves. Defaults: three waves. Wave 1: 3 Chasers. Wave 2: 5 Chasers, health x1.2, speed x1.1. Wave 3: 5 Chasers and 2 Shooters, health x1.4, speed x1.2.
+- Modes. Normal (default; the three waves of the current game, then more in phase 2, ends with the final boss), Hard (more health, speed and damage; more coins), Endless (no end; the last wave repeats and each repeat is harder; the round ends when every player is dead).
+- Arenas. Two to start: Arena (default; the current look) and one more (phase 2). An arena entry sets size, colors, number of enemy spawns and props.
+- Enemies. Chaser and Shooter stay. Add Brute (slow, strong, charges), Swarmer (fast, weak, comes in large groups), Bomber (runs at a player and explodes), Healer (stays back and heals enemies). Boss enemies: a final boss with phases (at health thresholds it gets a new attack and calls helpers) and a mini-boss (the same variant with one phase).
+- Weapons. Sword and Whirl stay. Add Bow (ranged, projectile), Hammer (slow, hits all enemies in a circle on the ground), Staff (a slow magic bolt that goes through enemies). A weapon entry has the level at which it unlocks.
+- Items. Dropped by enemies with a chance, picked up by touch. Health pack, Speed boost, Damage boost, Coin pile.
+- Upgrades. A list of upgrades (Damage, Health, Speed, Coin gain), each with levels and a cost per level.
 
-## Things that can vary (variants, one file per variant)
-- Enemy behavior: Chase (used by Chaser), Shoot (used by Shooter).
-- Weapon hit style: FrontArc (used by Sword), Spin (used by Whirl).
+## Progression and shop
+Experience comes from kills. Coins come from kills and cleared waves, multiplied by the mode. A level formula in values sets the experience needed for each level. The level unlocks weapons. Upgrades are bought with coins in the lobby only. The server checks cost, level and match state for every buy, and rejects it during a round.
 
-## Values (the Config folder)
-Gameplay numbers: the first wave delay (2 s), the pause between waves (3 s), the restart delay (4 s), and which weapons players start with (Sword and Whirl). Names of instances, tags, attributes and states are values too.
+## Saved data
+Coins, experience, level and upgrade levels are saved with a DataStore. A value turns saving on or off. Tests use a fake store, never the real one.
 
-## Physical parts (built in Studio, so a person can edit them there by hand)
-The arena (floor, four walls, player spawn, six enemy spawn parts), one Tool for each weapon, and the HUD. The build script builds only what is missing. Deleting a part and running the script again rebuilds it. A flag rebuilds everything.
-Enemies have no Studio part. Their default look is built in code from the style fields of the entry. If a model with the entry's id is in the enemy models folder, it is used instead.
+## Look and feel (phase 4)
+Tweens and effect parts only. Enemy spawn pop-in and death fade, floating damage numbers, a wave banner, a boss health bar, panels that slide in and out, the hit flash and the hitmarker (they exist), a weapon swing arc, a projectile trail, a slam ring, arena lighting and props from the arena entry. Sounds play from values: each sound is an asset ID string, and an empty string means silent.
 
 ## Client and server
-The server owns every game value. The client only displays. No RemoteEvents and no RemoteFunctions: the server shows the game state as attributes on Workspace, and the HUD reads them.
+The server owns every game value. The client displays and sends requests through five remotes (the contract lists them). The server checks every request: payload type, match state, and rate. Everything else is shown through attributes on Workspace and on players.
+
+## Physical parts (built in Studio by the build script, so a person can edit them by hand)
+The lobby, one model per arena, one Tool per weapon, and the HUD. The build script builds only what is missing. A flag rebuilds everything. Enemies have no Studio part; their look is built in code from the entry, or a model with the entry's id in the enemy models folder is used.
 
 ## Non-goals
-No DataStore, sounds, animations, shop or RemoteEvents. No meshes and no asset IDs. No loops that poll every frame: use task.wait of 0.1 s or more.
+No character animation assets, no meshes, no asset IDs except the sound IDs in values (empty by default). No loops that poll every frame: use task.wait of 0.1 s or more. No trading, chat or purchases with real money.
+
+## Phases
+1. Foundation: values, remotes, saved data, match flow, modes and arenas as catalogs with one entry each, lobby, rework of the wave service and the build script. Result: a player joins a lobby, readies, plays a round of the default mode and arena, and returns to the lobby.
+2. Content: more modes, arenas, enemies, weapons, items, waves, bosses. Result: all content plays in all modes.
+3. Systems: experience, coins, upgrades, shop, weapon unlocks, larger HUD, item drops. Result: a player earns, buys and keeps progress.
+4. Look and feel: animation, effects, banners, boss bar, sounds, arena look. Result: the game looks and feels like a real game.
+5. Integration: full-run tests for every mode, the template test, the guides. Result: the complete game passes.

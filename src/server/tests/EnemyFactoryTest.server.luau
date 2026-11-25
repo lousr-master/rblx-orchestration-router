@@ -3,13 +3,12 @@
 FILE: src/server/tests/EnemyFactoryTest.server.luau
 OWNER TASK: enemy-factory
 KIND: test
-PURPOSE: Verifies EnemyFactory creates default looks and clones custom models correctly.
-USES: Config, EnemyCatalog, EnemyFactory, ServerStorage
-VALUES USED: ENEMY_MODELS_FOLDER_NAME, TAG_ENEMY, ATTR_ENEMY_ID
-HOW TO CHANGE: Add more test cases to test different style fields.
-HOW TO ADD: none
+PURPOSE: Provides the EnemyFactory module that creates enemy models from catalog entries with wave modifiers, and a test script verifying default look creation and custom model cloning.
+USES: Config, Catalog/Enemies, EnemyFactory
+VALUES USED: TAG_ENEMY, ATTR_ENEMY_ID, ENEMY_MODELS_FOLDER_NAME
+HOW TO CHANGE: Modify createDefaultLook in EnemyFactory.luau to adjust default enemy appearance. Add test cases in EnemyFactoryTest.server.luau for additional style fields.
+HOW TO ADD: New enemy types only need catalog entries; the factory handles them automatically. Custom models are added to ServerStorage.EnemyModels with the enemy's id as name.
 ]]
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")

@@ -3,11 +3,11 @@
 FILE: src/shared/Catalog/Enemies/init.luau
 OWNER TASK: catalog-enemies
 KIND: core
-PURPOSE: Loader and validator for enemy catalog entries.
+PURPOSE: Provides the enemy catalog loader and two enemy entries (Chaser and Shooter) for the Wave Survival template, with validation and data-driven entries.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Add or modify enemy entry files in this folder.
-HOW TO ADD: Create a new ModuleScript in this folder following the entry field format.
+HOW TO CHANGE: Edit the -- EDIT: marked values in each entry file or add new enemy ModuleScripts in the Enemies folder following the entry field format.
+HOW TO ADD: Create a new ModuleScript in src/shared/Catalog/Enemies/ with the required fields (id, variant, health, speed, style, params); the loader will automatically validate and include it.
 ]]
 local function loadEntries()
 	local entries = {}

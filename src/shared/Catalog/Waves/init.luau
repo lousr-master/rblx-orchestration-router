@@ -3,11 +3,11 @@
 FILE: src/shared/Catalog/Waves/init.luau
 OWNER TASK: catalog-waves
 KIND: core
-PURPOSE: Loader and validator for wave catalog entries.
-USES: EnemyCatalog
+PURPOSE: Provides the wave catalog loader and three wave entries with default values for the Wave Survival template. The loader validates entries against the enemy catalog and sorts by order field. The three wave entries define the default wave progression: Wave 1 (3 Chasers), Wave 2 (5 Chasers with increased health/speed), and Wave 3 (5 Chasers and 2 Shooters with further increased health/speed).
+USES: none
 VALUES USED: none
-HOW TO CHANGE: Add new wave entry files in this folder.
-HOW TO ADD: Create a new ModuleScript in this folder following the entry field format.
+HOW TO CHANGE: Edit the -- EDIT: marked values in any wave entry file, or add new ModuleScript files in src/shared/Catalog/Waves/ following the entry field format. The loader automatically picks up new entries.
+HOW TO ADD: Create a new ModuleScript in src/shared/Catalog/Waves/ with the required fields (id, order, groups, healthMultiplier, speedMultiplier); the loader will automatically validate and include it. Each groups entry must reference a valid enemy id from the EnemyCatalog.
 ]]
 local function loadEntries()
 	local entries = {}

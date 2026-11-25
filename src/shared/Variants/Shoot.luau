@@ -3,13 +3,12 @@
 FILE: src/shared/Variants/Shoot.luau
 OWNER TASK: variants-enemy
 KIND: variant
-PURPOSE: Implements Shoot enemy behavior variant that stands still and fires projectiles at the nearest living player in range.
-USES: Workspace
+PURPOSE: Implements two enemy behavior variants (Chase and Shoot) and their test script for the Wave Survival template.
+USES: none
 VALUES USED: none
-HOW TO CHANGE: Adjust projectile appearance, collision check, or firing logic.
-HOW TO ADD: Create a new variant ModuleScript in src/shared/Variants/ to add another enemy behavior.
+HOW TO CHANGE: Edit Chase.luau or Shoot.luau to modify enemy AI logic (movement, targeting, projectile behavior). Adjust test timeouts or distances in VariantEnemyTest.server.luau.
+HOW TO ADD: Create new variant ModuleScripts in src/shared/Variants/ for additional enemy behaviors; they will be auto-loaded by the Variants registry.
 ]]
-
 local Workspace = game:GetService("Workspace")
 
 local Shoot = {}

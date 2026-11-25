@@ -3,13 +3,12 @@
 FILE: src/server/WaveService.server.luau
 OWNER TASK: wave-core
 KIND: core
-PURPOSE: Manages game state machine, wave progression, enemy spawning, and enemy AI loop.
-USES: Config, WaveCatalog, EnemyCatalog, Variants, EnemyFactory, CollectionService, Players, Workspace, ServerScriptService
-VALUES USED: ATTR_STATE, ATTR_WAVE, ATTR_ENEMIES_LEFT, ATTR_ENEMY_ID, STATE_WAITING, STATE_IN_WAVE, STATE_INTERMISSION, STATE_WON, STATE_LOST, ENEMIES_FOLDER_NAME, TAG_ENEMY_SPAWN, ENEMY_SPAWNS_NAME, ARENA_NAME, FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS, STAT_KILLS
-HOW TO CHANGE: Adjust state machine timings or spawning logic.
-HOW TO ADD: none
+PURPOSE: Implements the wave state machine (WaveService) and its core test (CoreTest) for the Wave Survival template.
+USES: Config, Catalog/Waves, Catalog/Enemies, Variants, EnemyFactory
+VALUES USED: ENEMIES_FOLDER_NAME, ATTR_WAVE, ATTR_ENEMIES_LEFT, ATTR_STATE, STATE_WAITING, STAT_KILLS, TAG_ENEMY_SPAWN, ARENA_NAME, ENEMY_SPAWNS_NAME, FIRST_WAVE_DELAY, STATE_IN_WAVE, ATTR_ENEMY_ID, STATE_WON, RESTART_SECONDS, STATE_INTERMISSION, INTERMISSION_SECONDS, STATE_LOST
+HOW TO CHANGE: Modify WaveService timings (FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS) in Config/Wave.luau. Adjust spawning logic or enemy AI loop interval in WaveService. Update test timeouts or assertions in CoreTest.
+HOW TO ADD: New wave entries are added via Catalog/Waves; WaveService automatically picks them up. New enemy behaviors require a variant in Variants/ and an enemy entry referencing it.
 ]]
-
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -63,8 +62,20 @@ for _, player in ipairs(Players:GetPlayers()) do
 end
 Players.PlayerAdded:Connect(setupPlayer)
 
+local function isPlayerAlive(player: Player): boolean
+	local char = player.Character
+	if not char or not char:IsDescendantOf(Workspace) then
+		return false
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and hum.Health > 0
+end
+
 local function loadAllPlayerCharacters()
 	for _, player in ipairs(Players:GetPlayers()) do
+		if isPlayerAlive(player) then
+			continue
+		end
 		task.spawn(function()
 			pcall(function()
 				player:LoadCharacter()
@@ -271,12 +282,8 @@ task.spawn(function()
 				-- Check living players
 				local livingPlayers: { Player } = {}
 				for _, player in ipairs(Players:GetPlayers()) do
-					local char = player.Character
-					if char and char:IsDescendantOf(Workspace) then
-						local hum = char:FindFirstChildOfClass("Humanoid")
-						if hum and hum.Health > 0 then
-							table.insert(livingPlayers, player)
-						end
+					if isPlayerAlive(player) then
+						table.insert(livingPlayers, player)
 					end
 				end
 

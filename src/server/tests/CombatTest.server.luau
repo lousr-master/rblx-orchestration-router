@@ -3,17 +3,15 @@
 FILE: src/server/tests/CombatTest.server.luau
 OWNER TASK: weapon-combat
 KIND: test
-PURPOSE: Tests starting weapon inventory, weapon range damage, out-of-range target filtering, and kill score incrementing.
-USES: CollectionService, Players, ReplicatedStorage, Workspace, Shared/Config, Shared/Catalog/Weapons
-VALUES USED: STAT_KILLS, STARTING_WEAPONS, TAG_ENEMY, WEAPONS_FOLDER_NAME
-HOW TO CHANGE: Add new test functions to the test runner in runTests().
-HOW TO ADD: N/A
+PURPOSE: Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite.
+USES: Config, Catalog/Weapons
+VALUES USED: STAT_KILLS, STARTING_WEAPONS, TAG_ENEMY
+HOW TO CHANGE: To add new starting weapons or tune attack properties, modify `Config.STARTING_WEAPONS` or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in `Config.Combat`.
+HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under `src/shared/Variants/` and reference them in weapon catalog entries.
 ]]
-
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -54,10 +52,6 @@ local function getTestPlayer(): (Player?, Model?, string?)
 
 	local character = player.Character
 	if not character or not character:FindFirstChild("HumanoidRootPart") then
-		pcall(function()
-			player:LoadCharacter()
-		end)
-
 		local startTime = os.clock()
 		while os.clock() - startTime < 3 do
 			character = player.Character
@@ -106,19 +100,21 @@ local function getTestPlayer(): (Player?, Model?, string?)
 		backpack.Parent = player
 	end
 
-	local weaponsFolder = ServerStorage:FindFirstChild(Config.WEAPONS_FOLDER_NAME)
-	if weaponsFolder then
+	local startTime = os.clock()
+	while os.clock() - startTime < 2 do
+		local hasAll = true
 		for _, weaponId in ipairs(Config.STARTING_WEAPONS or {}) do
 			local entry = WeaponCatalog.get(weaponId)
 			local toolName = if entry and entry.toolName then entry.toolName else weaponId
 			if not backpack:FindFirstChild(toolName) and not character:FindFirstChild(toolName) then
-				local toolTemplate = weaponsFolder:FindFirstChild(toolName)
-				if toolTemplate and toolTemplate:IsA("Tool") then
-					local tool = toolTemplate:Clone()
-					tool.Parent = backpack
-				end
+				hasAll = false
+				break
 			end
 		end
+		if hasAll then
+			break
+		end
+		task.wait(0.1)
 	end
 
 	return player, character, nil
@@ -149,7 +145,8 @@ end
 
 local function activateTool(tool: Tool)
 	tool:Activate()
-	tool:SetAttribute("TestActivate", os.clock())
+	local current = tool:GetAttribute("TestActivate") or 0
+	tool:SetAttribute("TestActivate", current + 1)
 end
 
 local function testSwordGivenOnSpawn(): (boolean, string?)

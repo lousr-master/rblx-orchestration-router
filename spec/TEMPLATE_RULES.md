@@ -12,7 +12,7 @@ TEMPLATE RULES (every task follows these)
 
 6\. Validate at load. The loader checks every entry. For a bad entry, print one clear message with the file name and the field. Other entries must still load.
 
-7\. Line 1 of every file is --!strict. The header block comment starts on line 2. Mark each value a person should edit with the comment -- EDIT:.
+7\. Line 1 of every file is --!strict. Mark each value a person should edit with the comment -- EDIT:.
 
 8\. Names are fixed once. Use the names in CONTRACT.md exactly. If a name is not listed, choose it once in a foundation module and use it everywhere. Never rename it. Never use two names for one thing.
 
@@ -21,30 +21,4 @@ TEMPLATE RULES (every task follows these)
 10\. Keep the core simple. Write comments for a person who will edit it by hand.
 
 11\. One catalog test covers every entry of a catalog. Do not write a test for each entry.
-
-
-
-HEADER (a block comment that starts on line 2 of every .luau file you write):
-
-\--!strict
-
-\--\[\[
-
-FILE: <path of this file>
-
-OWNER TASK: <id of the task that writes it>
-
-KIND: <core | values | catalog | variant | test | build>
-
-PURPOSE: <one sentence>
-
-USES: <modules this file reads, or none>
-
-VALUES USED: <names only, with no "Config." prefix, separated by commas, or none>
-
-HOW TO CHANGE: <one or two sentences>
-
-HOW TO ADD: <one or two sentences, or none>
-
-]]
 

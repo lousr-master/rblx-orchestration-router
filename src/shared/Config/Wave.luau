@@ -3,11 +3,11 @@
 FILE: src/shared/Config/Wave.luau
 OWNER TASK: config
 KIND: values
-PURPOSE: Defines wave timing values and HUD text strings.
+PURPOSE: Provides the four Config files for the Wave Survival template, exposing all gameplay values, names, and timing parameters.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit the values directly in this file.
-HOW TO ADD: Add new timing or text constants following the same pattern.
+HOW TO CHANGE: Edit values directly in each Config file; all fields have -- EDIT: comments describing meaning, unit, and normal range.
+HOW TO ADD: Add new Config ModuleScripts to the folder - init.luau merges them automatically. Add new shared names to Shared.luau, new wave timings to Wave.luau, or new combat values to Combat.luau.
 ]]
 -- EDIT: Delay before first wave starts (seconds)
 local FIRST_WAVE_DELAY: number = 2 -- Time to wait after game start before wave 1 begins

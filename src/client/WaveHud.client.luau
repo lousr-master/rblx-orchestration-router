@@ -3,11 +3,11 @@
 FILE: src/client/WaveHud.client.luau
 OWNER TASK: wave-hud
 KIND: core
-PURPOSE: Displays wave, enemies, and status on the HUD client.
-USES: Config, WaveCatalog
-VALUES USED: WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME, TEXT_WAITING, TEXT_IN_WAVE, TEXT_INTERMISSION, TEXT_WON, TEXT_LOST, WAVE_LABEL_FORMAT, ENEMIES_LABEL_FORMAT, ATTR_WAVE, ATTR_ENEMIES_LEFT, ATTR_STATE, STATE_WAITING, STATE_IN_WAVE, STATE_INTERMISSION, STATE_WON, STATE_LOST
-HOW TO CHANGE: Edit Config files to change texts, formats, or state strings.
-HOW TO ADD: Add new state texts/formats to Config.
+PURPOSE: Wave HUD client script that reads Workspace attributes and Config values to display wave number, enemies remaining, and game state on the HUD, updating live via attribute change signals.
+USES: Config, Catalog/Waves
+VALUES USED: WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME, ATTR_WAVE, WAVE_LABEL_FORMAT, ATTR_ENEMIES_LEFT, ENEMIES_LABEL_FORMAT, ATTR_STATE, STATE_WAITING, STATE_IN_WAVE, TEXT_IN_WAVE, STATE_INTERMISSION, TEXT_INTERMISSION, STATE_WON, TEXT_WON, STATE_LOST, TEXT_LOST, TEXT_WAITING
+HOW TO CHANGE: Edit Config files (Config/Wave.luau for texts/format, Config/Shared.luau for label instance names) to customize HUD; no script logic changes required.
+HOW TO ADD: Add new game state texts and label formats to Config.Wave, and extend the state-to-text mapping in this script if new states are introduced.
 ]]
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
@@ -15,6 +15,8 @@ local Players = game:GetService("Players")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
+
+print("WaveHud: started")
 
 -- Wait up to 15 s for the HUD to exist in PlayerGui
 local playerGui = Players.LocalPlayer:FindFirstChild("PlayerGui")
@@ -34,10 +36,25 @@ if not hud then
 	return
 end
 
--- Get label references safely; use FindFirstChild to avoid infinite yield
-local waveLabel: TextLabel = hud:FindFirstChild(Config.WAVE_LABEL_NAME)
-local enemiesLabel: TextLabel = hud:FindFirstChild(Config.ENEMIES_LABEL_NAME)
-local statusLabel: TextLabel = hud:FindFirstChild(Config.STATUS_LABEL_NAME)
+-- Get label references safely; use recursive FindFirstChild to avoid infinite yield
+local function findLabel(name: string): TextLabel?
+	local inst = hud:FindFirstChild(name, true)
+	if not inst then
+		warn(
+			string.format("WaveHud: Could not find label '%s' in '%s'", name, Config.WAVE_HUD_NAME)
+		)
+		return nil
+	end
+	if not inst:IsA("TextLabel") then
+		warn(string.format("WaveHud: '%s' is not a TextLabel (%s)", name, inst.ClassName))
+		return nil
+	end
+	return inst
+end
+
+local waveLabel: TextLabel? = findLabel(Config.WAVE_LABEL_NAME)
+local enemiesLabel: TextLabel? = findLabel(Config.ENEMIES_LABEL_NAME)
+local statusLabel: TextLabel? = findLabel(Config.STATUS_LABEL_NAME)
 
 -- Update the HUD based on current Workspace attributes
 local function updateHUD()
@@ -87,10 +104,8 @@ local function updateHUD()
 	end
 end
 
--- Initial update at script start (only if labels exist)
-if waveLabel and enemiesLabel and statusLabel then
-	updateHUD()
-end
+-- Initial update at script start
+updateHUD()
 
 -- Connect to attribute changed signals for live updates
 local attributeSignals = { Config.ATTR_WAVE, Config.ATTR_ENEMIES_LEFT, Config.ATTR_STATE }
