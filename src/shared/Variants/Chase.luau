@@ -3,11 +3,11 @@
 FILE: src/shared/Variants/Chase.luau
 OWNER TASK: variants-enemy
 KIND: variant
-PURPOSE: Implements two enemy behavior variants (Chase and Shoot) and their test script for the Wave Survival template.
+PURPOSE: Implements Chase and Shoot enemy AI variants and a test script to verify movement and combat logic.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit Chase.luau or Shoot.luau to modify enemy AI logic (movement, targeting, projectile behavior). Adjust test timeouts or distances in VariantEnemyTest.server.luau.
-HOW TO ADD: Create new variant ModuleScripts in src/shared/Variants/ for additional enemy behaviors; they will be auto-loaded by the Variants registry.
+HOW TO CHANGE: Edit the step logic in Chase.luau for navigation or Shoot.luau for projectile handling; modify projectile speeds or cooldowns in catalog entries.
+HOW TO ADD: Create a new ModuleScript in src/shared/Variants/ with a step function to define a new AI behavior, then reference it in an enemy catalog entry.
 ]]
 local Workspace = game:GetService("Workspace")
 
@@ -85,8 +85,8 @@ function Chase.step(enemy: Model, entry: any, players: { Player }, _dt: number)
 		return
 	end
 
-	local reach = params.reach or 0
-	local damage = params.damage or 0
+	local reach = params.reach or 5
+	local damage = params.damage or 10
 	local cooldown = params.cooldown or 1
 
 	if nearestDist <= reach then

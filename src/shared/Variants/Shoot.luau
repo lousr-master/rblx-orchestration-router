@@ -3,17 +3,17 @@
 FILE: src/shared/Variants/Shoot.luau
 OWNER TASK: variants-enemy
 KIND: variant
-PURPOSE: Implements two enemy behavior variants (Chase and Shoot) and their test script for the Wave Survival template.
+PURPOSE: Implements Chase and Shoot enemy AI variants and a test script to verify movement and combat logic.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit Chase.luau or Shoot.luau to modify enemy AI logic (movement, targeting, projectile behavior). Adjust test timeouts or distances in VariantEnemyTest.server.luau.
-HOW TO ADD: Create new variant ModuleScripts in src/shared/Variants/ for additional enemy behaviors; they will be auto-loaded by the Variants registry.
+HOW TO CHANGE: Edit the step logic in Chase.luau for navigation or Shoot.luau for projectile handling; modify projectile speeds or cooldowns in catalog entries.
+HOW TO ADD: Create a new ModuleScript in src/shared/Variants/ with a step function to define a new AI behavior, then reference it in an enemy catalog entry.
 ]]
 local Workspace = game:GetService("Workspace")
 
 local Shoot = {}
 
-local PROJECTILE_STEP_SECONDS = 0.1 -- Server projectile update interval (s, >= 0.1 per non-goals)
+local PROJECTILE_STEP_SECONDS = 0.1
 
 type ActiveProjectile = {
 	projectile: BasePart,
@@ -80,7 +80,6 @@ local function updateProjectiles(dt: number)
 		local newPos = oldPos + data.direction * moveDist
 		projectile.CFrame = CFrame.new(newPos, newPos + data.direction)
 
-		-- Find the first living player character touched along [oldPos, newPos]
 		local firstHumanoid: Humanoid? = nil
 		local earliestT = math.huge
 
@@ -102,7 +101,7 @@ local function updateProjectiles(dt: number)
 				continue
 			end
 
-			local hitRadius = charRoot.Size.Magnitude + projectile.Size.X / 2
+			local hitRadius = 3
 			local dist, t = distanceToSegment(charRoot.Position, oldPos, newPos)
 			if dist <= hitRadius and t < earliestT then
 				earliestT = t
@@ -201,13 +200,12 @@ function Shoot.step(enemy: Model, entry: any, players: { Player }, _dt: number)
 		return
 	end
 
-	local range = params.range or 0
-	local projectileSpeed = params.projectileSpeed or params.projectile_speed or params.speed or 1
-	local damage = params.projectileDamage or params.projectile_damage or params.damage or 0
-	local lifetime = params.lifetime or params.projectileLifetime or params.projectile_lifetime or 1
-	local cooldown = params.cooldown or 1
+	local range = params.range or 50
+	local projectileSpeed = params.projectileSpeed or 40
+	local damage = params.projectileDamage or 10
+	local lifetime = params.lifetime or 5
+	local cooldown = params.cooldown or 2
 
-	-- Find nearest living player in range
 	local nearestRoot: BasePart? = nil
 	local nearestDist = math.huge
 

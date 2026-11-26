@@ -6,8 +6,8 @@ KIND: core
 PURPOSE: Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite.
 USES: Config
 VALUES USED: HITMARKER_SIZE, HITMARKER_COLOR, HITMARKER_SECONDS, KILL_FLASH_COLOR, HIT_FLASH_COLOR, KILL_FLASH_SECONDS, HIT_FLASH_SECONDS, ENEMIES_FOLDER_NAME
-HOW TO CHANGE: To add new starting weapons or tune attack properties, modify `Config.STARTING_WEAPONS` or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in `Config.Combat`.
-HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under `src/shared/Variants/` and reference them in weapon catalog entries.
+HOW TO CHANGE: To add new starting weapons or tune attack properties, modify Config.STARTING_WEAPONS or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in Config.Combat.
+HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under src/shared/Variants/ and reference them in weapon catalog entries.
 ]]
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -105,6 +105,8 @@ local function flashEnemy(enemyModel: Model, isKill: boolean)
 	end)
 end
 
+local watchedHumanoids: { [Humanoid]: boolean } = {}
+
 local function watchEnemy(instance: Instance)
 	if not instance:IsA("Model") then
 		return
@@ -116,9 +118,10 @@ local function watchEnemy(instance: Instance)
 		humanoid = enemyModel:WaitForChild("Humanoid", 2) :: Humanoid?
 	end
 
-	if not humanoid then
+	if not humanoid or watchedHumanoids[humanoid] then
 		return
 	end
+	watchedHumanoids[humanoid] = true
 
 	local lastHealth = humanoid.Health
 
@@ -131,15 +134,31 @@ local function watchEnemy(instance: Instance)
 		end
 		lastHealth = newHealth
 	end)
+
+	humanoid.AncestryChanged:Connect(function(_, parent: Instance?)
+		if not parent then
+			watchedHumanoids[humanoid] = nil
+		end
+	end)
 end
 
-local enemiesFolder = Workspace:WaitForChild(Config.ENEMIES_FOLDER_NAME, 10)
-if enemiesFolder then
-	for _, child in ipairs(enemiesFolder:GetChildren()) do
+local function setupEnemiesFolder(folder: Instance)
+	for _, child in ipairs(folder:GetChildren()) do
 		task.spawn(watchEnemy, child)
 	end
 
-	enemiesFolder.ChildAdded:Connect(function(child: Instance)
+	folder.ChildAdded:Connect(function(child: Instance)
 		task.spawn(watchEnemy, child)
 	end)
 end
+
+local existingFolder = Workspace:FindFirstChild(Config.ENEMIES_FOLDER_NAME)
+if existingFolder then
+	setupEnemiesFolder(existingFolder)
+end
+
+Workspace.ChildAdded:Connect(function(child: Instance)
+	if child.Name == Config.ENEMIES_FOLDER_NAME then
+		setupEnemiesFolder(child)
+	end
+end)

@@ -3,18 +3,17 @@
 FILE: src/client/WaveHud.client.luau
 OWNER TASK: wave-hud
 KIND: core
-PURPOSE: Wave HUD client script that reads Workspace attributes and Config values to display wave number, enemies remaining, and game state on the HUD, updating live via attribute change signals.
-USES: Config, Catalog/Waves
-VALUES USED: WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME, ATTR_WAVE, WAVE_LABEL_FORMAT, ATTR_ENEMIES_LEFT, ENEMIES_LABEL_FORMAT, ATTR_STATE, STATE_WAITING, STATE_IN_WAVE, TEXT_IN_WAVE, STATE_INTERMISSION, TEXT_INTERMISSION, STATE_WON, TEXT_WON, STATE_LOST, TEXT_LOST, TEXT_WAITING
-HOW TO CHANGE: Edit Config files (Config/Wave.luau for texts/format, Config/Shared.luau for label instance names) to customize HUD; no script logic changes required.
-HOW TO ADD: Add new game state texts and label formats to Config.Wave, and extend the state-to-text mapping in this script if new states are introduced.
+PURPOSE: Client-side HUD script that displays wave number, enemies remaining, and game status by reading Workspace attributes and Config values.
+USES: Config
+VALUES USED: WAVE_HUD_NAME, WAVE_LABEL_NAME, ENEMIES_LABEL_NAME, STATUS_LABEL_NAME, ATTR_WAVE, ATTR_WAVE_TOTAL, WAVE_LABEL_FORMAT, ATTR_ENEMIES_LEFT, ENEMIES_LABEL_FORMAT, ATTR_STATE, STATE_WAITING, STATE_IN_WAVE, TEXT_IN_WAVE, STATE_INTERMISSION, TEXT_INTERMISSION, STATE_WON, TEXT_WON, STATE_LOST, TEXT_LOST, TEXT_WAITING
+HOW TO CHANGE: Edit Config/Wave.luau for text strings and label formats; edit Config/Shared.luau for HUD instance names.
+HOW TO ADD: Add new state-to-text mappings in the updateHUD function for new game states.
 ]]
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
-local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
 
 print("WaveHud: started")
 
@@ -62,17 +61,22 @@ local function updateHUD()
 	local waveAttribute = game.Workspace:GetAttribute(Config.ATTR_WAVE)
 	local waveNumber: number = if waveAttribute ~= nil then tonumber(waveAttribute) else 0
 
-	-- Get total wave count from catalog
-	local totalWaves: number = WaveCatalog.count()
+	-- Get total wave count from WaveTotal attribute (0 means endless mode)
+	local waveTotalAttr = game.Workspace:GetAttribute(Config.ATTR_WAVE_TOTAL)
+	local totalWaves: number = if waveTotalAttr ~= nil then tonumber(waveTotalAttr) else 0
 
-	-- Update WaveLabel: 'Wave N / T' (N from attribute, '-' when 0; T from catalog count)
+	-- Update WaveLabel: 'Wave N / T' (N from attribute, '-' when 0; T from attribute, shows only 'Wave N' when 0)
 	if waveLabel then
 		if waveNumber == 0 then
-			waveLabel.Text = "- / " .. totalWaves
+			waveLabel.Text = "-"
 		else
-			waveLabel.Text = string.format(Config.WAVE_LABEL_FORMAT, waveNumber)
-				.. " / "
-				.. totalWaves
+			if totalWaves == 0 then
+				waveLabel.Text = string.format(Config.WAVE_LABEL_FORMAT, waveNumber)
+			else
+				waveLabel.Text = string.format(Config.WAVE_LABEL_FORMAT, waveNumber)
+					.. " / "
+					.. totalWaves
+			end
 		end
 	end
 

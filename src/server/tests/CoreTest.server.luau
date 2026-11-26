@@ -1,13 +1,13 @@
 --!strict
 --[[
 FILE: src/server/tests/CoreTest.server.luau
-OWNER TASK: wave-core
+OWNER TASK: wave-core-v2
 KIND: test
-PURPOSE: Implements the wave state machine (WaveService) and its core test (CoreTest) for the Wave Survival template.
-USES: Config, Catalog/Waves
-VALUES USED: ATTR_WAVE, ATTR_STATE, ATTR_ENEMIES_LEFT, STATE_IN_WAVE, ENEMIES_FOLDER_NAME
-HOW TO CHANGE: Modify WaveService timings (FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS) in Config/Wave.luau. Adjust spawning logic or enemy AI loop interval in WaveService. Update test timeouts or assertions in CoreTest.
-HOW TO ADD: New wave entries are added via Catalog/Waves; WaveService automatically picks them up. New enemy behaviors require a variant in Variants/ and an enemy entry referencing it.
+PURPOSE: Reworks WaveService to run mode-driven waves in the chosen arena synchronized with MatchService's MatchState, and updates CoreTest to validate wave start, enemy counts, kill tracking, and enemy chasing.
+USES: Config, Catalog/Waves, Catalog/Modes
+VALUES USED: ATTR_WAVE, ATTR_STATE, ATTR_ENEMIES_LEFT, STATE_IN_WAVE, ATTR_MODE_ID, DEFAULT_MODE, ENEMIES_FOLDER_NAME
+HOW TO CHANGE: Adjust wave timing values in Config/Wave.luau, mode multipliers or wave lists in Catalog/Modes/, or arena spawns in Catalog/Arenas/; WaveService timing constants are at the top of WaveService.server.luau.
+HOW TO ADD: Add new modes to Catalog/Modes/ or arenas to Catalog/Arenas/ and WaveService will automatically resolve their wave sequences, multipliers, endless scaling, and arena spawn parts.
 ]]
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,14 +20,20 @@ end
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
+local ModeCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Modes"))
+
+local WAVE1_WAIT_SECONDS: number = 35
+local POLL_SECONDS: number = 0.2
+local KILL_WAIT_SECONDS: number = 5
+local CHASE_WAIT_SECONDS: number = 4
+local MIN_CHASE_PROGRESS: number = 0.5
 
 local wave1Started = false
 local wave1Missed = false
 
--- Helper to wait for wave 1
 local function waitForWave1(): boolean
 	local start = os.clock()
-	while os.clock() - start < 30 do
+	while os.clock() - start < WAVE1_WAIT_SECONDS do
 		local currentWave = Workspace:GetAttribute(Config.ATTR_WAVE)
 		local currentState = Workspace:GetAttribute(Config.ATTR_STATE)
 		local enemiesLeft = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
@@ -44,7 +50,7 @@ local function waitForWave1(): boolean
 			return false
 		end
 
-		task.wait(0.2)
+		task.wait(POLL_SECONDS)
 	end
 	return false
 end
@@ -66,7 +72,14 @@ local function testEnemyCountMatches()
 		error("wave 1 was missed")
 	end
 
-	local wave1 = WaveCatalog.get("Wave1")
+	local modeIdAttr = Workspace:GetAttribute(Config.ATTR_MODE_ID)
+	local modeId = if type(modeIdAttr) == "string" and modeIdAttr ~= ""
+		then modeIdAttr
+		else Config.DEFAULT_MODE
+	local mode = ModeCatalog.get(modeId)
+	local firstWaveId = if mode and mode.waveIds then mode.waveIds[1] else "Wave1"
+
+	local wave1 = WaveCatalog.get(firstWaveId)
 	if not wave1 then
 		local allWaves = WaveCatalog.all()
 		wave1 = allWaves[1]
@@ -124,13 +137,13 @@ local function testKillUpdatesCount()
 
 	local updated = false
 	local start = os.clock()
-	while os.clock() - start < 5 do
+	while os.clock() - start < KILL_WAIT_SECONDS do
 		local currentCount = Workspace:GetAttribute(Config.ATTR_ENEMIES_LEFT)
 		if currentCount == initialCount - 1 then
 			updated = true
 			break
 		end
-		task.wait(0.2)
+		task.wait(POLL_SECONDS)
 	end
 
 	assert(
@@ -151,7 +164,7 @@ local function testEnemyChasesPlayer()
 
 	local targetPlayer: Player? = nil
 	local waitStart = os.clock()
-	while os.clock() - waitStart < 5 do
+	while os.clock() - waitStart < KILL_WAIT_SECONDS do
 		for _, player in ipairs(Players:GetPlayers()) do
 			if player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
 				targetPlayer = player
@@ -161,7 +174,7 @@ local function testEnemyChasesPlayer()
 		if targetPlayer then
 			break
 		end
-		task.wait(0.2)
+		task.wait(POLL_SECONDS)
 	end
 
 	assert(
@@ -195,10 +208,10 @@ local function testEnemyChasesPlayer()
 	local movedCloser = false
 	local start = os.clock()
 
-	while os.clock() - start < 4 do
-		task.wait(0.2)
+	while os.clock() - start < CHASE_WAIT_SECONDS do
+		task.wait(POLL_SECONDS)
 		local currentDist = (enemyRoot.Position - charRoot.Position).Magnitude
-		if currentDist < initialDist - 0.5 then
+		if currentDist < initialDist - MIN_CHASE_PROGRESS then
 			movedCloser = true
 			break
 		end

@@ -3,11 +3,11 @@
 FILE: src/shared/Variants/Spin.luau
 OWNER TASK: variants-weapon
 KIND: variant
-PURPOSE: Provides the Variants registry module and the two weapon hit style variants (`FrontArc` and `Spin`) for targeting enemies.
+PURPOSE: Implements the Variants registry to load behavior modules by ID and provides weapon targeting logic for FrontArc (cone) and Spin (radial) attacks.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: To alter hit geometry, edit `FrontArc.luau` (for directional cone calculation) or `Spin.luau` (for radial area calculations).
-HOW TO ADD: Create new variant ModuleScripts inside `src/shared/Variants/`; the `Variants` registry loads them automatically by module file name.
+HOW TO CHANGE: Modify geometry calculations in FrontArc.luau or Spin.luau; adjust the dot product threshold in FrontArc.luau for wider/narrower arcs.
+HOW TO ADD: Create a new ModuleScript in src/shared/Variants/ and implement the findTargets function; the registry will automatically detect and load it by its filename.
 ]]
 local Spin = {}
 

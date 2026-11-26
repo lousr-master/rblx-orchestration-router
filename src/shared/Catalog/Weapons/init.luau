@@ -3,11 +3,11 @@
 FILE: src/shared/Catalog/Weapons/init.luau
 OWNER TASK: catalog-weapons
 KIND: core
-PURPOSE: Weapons catalog for Wave Survival template - provides loader and two weapon entries (Sword with FrontArc variant, Whirl with Spin variant).
+PURPOSE: Weapons catalog for Wave Survival template - provides loader that automatically discovers weapon entries and two entries (Sword with FrontArc variant, Whirl with Spin variant).
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit -- EDIT: values in each weapon entry file or add new ModuleScript files in src/shared/Catalog/Weapons/; the loader automatically picks them up. To modify validation rules, edit src/shared/Catalog/Weapons/init.luau.
-HOW TO ADD: Create a new ModuleScript in src/shared/Catalog/Weapons/ with an entry table containing id, toolName, variant, damage, range, and cooldown fields. The loader will automatically include it.
+HOW TO CHANGE: Edit -- EDIT: values (damage, range, cooldown) in each weapon entry file (Sword.luau, Whirl.luau). To add new weapons, create new ModuleScript files in src/shared/Catalog/Weapons/ following the same entry format.
+HOW TO ADD: Create a new ModuleScript in src/shared/Catalog/Weapons/ with an entry table containing id, toolName, variant, damage, range, and cooldown fields. The loader will automatically include it on next load.
 ]]
 local Weapons = {}
 

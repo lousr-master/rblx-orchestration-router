@@ -6,8 +6,8 @@ KIND: test
 PURPOSE: Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite.
 USES: Config, Catalog/Weapons
 VALUES USED: STAT_KILLS, STARTING_WEAPONS, TAG_ENEMY
-HOW TO CHANGE: To add new starting weapons or tune attack properties, modify `Config.STARTING_WEAPONS` or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in `Config.Combat`.
-HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under `src/shared/Variants/` and reference them in weapon catalog entries.
+HOW TO CHANGE: To add new starting weapons or tune attack properties, modify Config.STARTING_WEAPONS or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in Config.Combat.
+HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under src/shared/Variants/ and reference them in weapon catalog entries.
 ]]
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -144,7 +144,9 @@ local function createTestDummy(cframe: CFrame, health: number): Model
 end
 
 local function activateTool(tool: Tool)
-	tool:Activate()
+	pcall(function()
+		tool:Activate()
+	end)
 	local current = tool:GetAttribute("TestActivate") or 0
 	tool:SetAttribute("TestActivate", current + 1)
 end
@@ -166,10 +168,16 @@ local function testSwordGivenOnSpawn(): (boolean, string?)
 
 		local inBackpack = backpack:FindFirstChild(toolName)
 		local inCharacter = character:FindFirstChild(toolName)
+		local tool = (inBackpack or inCharacter) :: Tool?
 
-		if not inBackpack and not inCharacter then
+		if not tool then
 			return false,
 				string.format("Starting weapon '%s' not found in Backpack or Character", toolName)
+		end
+
+		local handle = tool:FindFirstChild("Handle") :: BasePart?
+		if not handle then
+			return false, string.format("Tool '%s' missing Handle part", toolName)
 		end
 	end
 
@@ -193,6 +201,8 @@ local function testSwordDamagesEnemyInRange(): (boolean, string?)
 		return false, "Sword entry not found in WeaponCatalog"
 	end
 
+	task.wait(swordEntry.cooldown + 0.1)
+
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	local swordTool = (
 		character:FindFirstChild("Sword") or (backpack and backpack:FindFirstChild("Sword"))
@@ -202,11 +212,16 @@ local function testSwordDamagesEnemyInRange(): (boolean, string?)
 	end
 
 	if swordTool.Parent ~= character then
-		swordTool.Parent = character
+		humanoid:EquipTool(swordTool)
 		task.wait(0.1)
+		if swordTool.Parent ~= character then
+			swordTool.Parent = character
+			task.wait(0.1)
+		end
 	end
 
-	local spawnPos = charRoot.CFrame * CFrame.new(0, 0, -4)
+	local distance = swordEntry.range * 0.5
+	local spawnPos = charRoot.CFrame * CFrame.new(0, 0, -distance)
 	local dummy = createTestDummy(spawnPos, 100)
 	task.wait(0.1)
 
@@ -255,11 +270,16 @@ local function testSwordIgnoresEnemyOutOfRange(): (boolean, string?)
 	end
 
 	if swordTool.Parent ~= character then
-		swordTool.Parent = character
+		humanoid:EquipTool(swordTool)
 		task.wait(0.1)
+		if swordTool.Parent ~= character then
+			swordTool.Parent = character
+			task.wait(0.1)
+		end
 	end
 
-	local spawnPos = charRoot.CFrame * CFrame.new(0, 0, -15)
+	local distance = swordEntry.range + 5
+	local spawnPos = charRoot.CFrame * CFrame.new(0, 0, -distance)
 	local dummy = createTestDummy(spawnPos, 100)
 	task.wait(0.1)
 
@@ -320,11 +340,16 @@ local function testKillAddsScore(): (boolean, string?)
 	end
 
 	if swordTool.Parent ~= character then
-		swordTool.Parent = character
+		humanoid:EquipTool(swordTool)
 		task.wait(0.1)
+		if swordTool.Parent ~= character then
+			swordTool.Parent = character
+			task.wait(0.1)
+		end
 	end
 
-	local spawnPos = charRoot.CFrame * CFrame.new(0, 0, -4)
+	local distance = swordEntry.range * 0.5
+	local spawnPos = charRoot.CFrame * CFrame.new(0, 0, -distance)
 	local dummy = createTestDummy(spawnPos, 10)
 	task.wait(0.1)
 

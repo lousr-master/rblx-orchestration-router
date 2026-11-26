@@ -6,8 +6,8 @@ KIND: core
 PURPOSE: Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite.
 USES: Config, Catalog/Weapons, Variants
 VALUES USED: TAG_ENEMY, STAT_KILLS, WEAPONS_FOLDER_NAME, STARTING_WEAPONS
-HOW TO CHANGE: To add new starting weapons or tune attack properties, modify `Config.STARTING_WEAPONS` or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in `Config.Combat`.
-HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under `src/shared/Variants/` and reference them in weapon catalog entries.
+HOW TO CHANGE: To add new starting weapons or tune attack properties, modify Config.STARTING_WEAPONS or weapon catalog entries. Visual flash timings and hitmarker appearance can be tuned in Config.Combat.
+HOW TO ADD: To add weapon types with custom attack shapes, add variant definitions under src/shared/Variants/ and reference them in weapon catalog entries.
 ]]
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -21,7 +21,20 @@ local Variants = require(Shared:WaitForChild("Variants"))
 
 local lastAttackTimes: { [Player]: { [string]: number } } = {}
 
-local function onToolActivated(player: Player, tool: Tool, entry: any)
+local function getWeaponEntryForTool(toolName: string): any
+	local direct = WeaponCatalog.get(toolName)
+	if direct then
+		return direct
+	end
+	for _, entry in ipairs(WeaponCatalog.all()) do
+		if entry.toolName == toolName then
+			return entry
+		end
+	end
+	return nil
+end
+
+local function onToolActivated(player: Player, tool: Tool, entryParam: any?)
 	local character = player.Character
 	if not character or not character:IsDescendantOf(workspace) then
 		return
@@ -32,6 +45,11 @@ local function onToolActivated(player: Player, tool: Tool, entry: any)
 		return
 	end
 
+	local entry = entryParam or getWeaponEntryForTool(tool.Name)
+	if not entry then
+		return
+	end
+
 	local now = os.clock()
 	local playerCooldowns = lastAttackTimes[player]
 	if not playerCooldowns then
@@ -39,16 +57,16 @@ local function onToolActivated(player: Player, tool: Tool, entry: any)
 		lastAttackTimes[player] = playerCooldowns
 	end
 
-	local weaponId: string = if entry and entry.id then entry.id else tool.Name
-	local cooldown: number = if entry and entry.cooldown then entry.cooldown else 0.5
-	local lastTime: number = playerCooldowns[weaponId] or 0
+	local weaponKey: string = if entry.id then entry.id else tool.Name
+	local cooldown: number = if entry.cooldown then entry.cooldown else 0.5
+	local lastTime: number = playerCooldowns[weaponKey] or 0
 
 	if now - lastTime < cooldown then
 		return
 	end
-	playerCooldowns[weaponId] = now
+	playerCooldowns[weaponKey] = now
 
-	local variantId: string = entry and entry.variant
+	local variantId: string = entry.variant
 	if not variantId then
 		return
 	end
@@ -74,7 +92,7 @@ local function onToolActivated(player: Player, tool: Tool, entry: any)
 		return
 	end
 
-	local damage: number = if entry and entry.damage then entry.damage else 0
+	local damage: number = if entry.damage then entry.damage else 0
 	local killsToAdd: number = 0
 
 	for _, targetModel in ipairs(targets) do

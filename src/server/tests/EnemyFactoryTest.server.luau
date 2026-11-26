@@ -3,11 +3,11 @@
 FILE: src/server/tests/EnemyFactoryTest.server.luau
 OWNER TASK: enemy-factory
 KIND: test
-PURPOSE: Provides the EnemyFactory module that creates enemy models from catalog entries with wave modifiers, and a test script verifying default look creation and custom model cloning.
+PURPOSE: Implements EnemyFactory to create enemy Models from catalog data with wave modifiers, supporting both procedural default looks and custom models from ServerStorage.
 USES: Config, Catalog/Enemies, EnemyFactory
 VALUES USED: TAG_ENEMY, ATTR_ENEMY_ID, ENEMY_MODELS_FOLDER_NAME
-HOW TO CHANGE: Modify createDefaultLook in EnemyFactory.luau to adjust default enemy appearance. Add test cases in EnemyFactoryTest.server.luau for additional style fields.
-HOW TO ADD: New enemy types only need catalog entries; the factory handles them automatically. Custom models are added to ServerStorage.EnemyModels with the enemy's id as name.
+HOW TO CHANGE: Modify createDefaultLook in EnemyFactory.luau to change the default appearance; adjust applyStats to change how wave multipliers affect enemies.
+HOW TO ADD: To add a custom look for an enemy, place a Model named after its entry ID in ServerStorage.EnemyModels with a Humanoid and HumanoidRootPart.
 ]]
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
@@ -29,93 +29,92 @@ local function testDefaultLook()
 		error("Could not find Chaser entry in catalog")
 	end
 
-	local wave = { healthMultiplier = 2, speedMultiplier = 1.5 }
+	local wave = { healthMultiplier = 2.0, speedMultiplier = 1.5 }
 	local model = EnemyFactory.create(entry, wave)
 
-	-- Check structure
 	assert(model:IsA("Model"), "Factory did not return a Model")
 	assert(model.PrimaryPart ~= nil, "Model has no PrimaryPart")
-	assert(model:FindFirstChildOfClass("Humanoid"), "Model has no Humanoid")
+	assert(model:FindFirstChild("HumanoidRootPart"), "Model has no HumanoidRootPart")
 	assert(model:FindFirstChild("Head"), "Model has no Head")
 
-	-- Check stats
-	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
-	assert(humanoid.MaxHealth == entry.health * 2, "Health multiplier not applied")
-	assert(humanoid.WalkSpeed == entry.speed * 1.5, "Speed multiplier not applied")
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	assert(humanoid, "Model has no Humanoid")
+	assert(humanoid.MaxHealth == entry.health * 2, "MaxHealth not applied correctly")
+	assert(humanoid.Health == entry.health * 2, "Health not applied correctly")
+	assert(humanoid.WalkSpeed == entry.speed * 1.5, "WalkSpeed not applied correctly")
 
-	-- Check tags and attributes
-	assert(CollectionService:HasTag(model, Config.TAG_ENEMY), "Model is missing enemy tag")
-	assert(
-		model:GetAttribute(Config.ATTR_ENEMY_ID) == entry.id,
-		"Model has incorrect enemy ID attribute"
-	)
+	assert(CollectionService:HasTag(model, Config.TAG_ENEMY), "Model missing enemy tag")
+	assert(model:GetAttribute(Config.ATTR_ENEMY_ID) == entry.id, "Model missing enemy ID attribute")
 
 	model:Destroy()
 	print("PIPELINE_PASS: enemy-default-look")
 end
 
 local function testOwnModel()
-	-- Prepare environment
-	local modelsFolder = ServerStorage:FindFirstChild(Config.ENEMY_MODELS_FOLDER_NAME)
+	local folderName = Config.ENEMY_MODELS_FOLDER_NAME
+	local modelsFolder = ServerStorage:FindFirstChild(folderName)
+	local createdFolder = false
 	if not modelsFolder then
 		modelsFolder = Instance.new("Folder")
-		modelsFolder.Name = Config.ENEMY_MODELS_FOLDER_NAME
+		modelsFolder.Name = folderName
 		modelsFolder.Parent = ServerStorage
+		createdFolder = true
 	end
 
-	local entry = EnemyCatalog.get("Shooter")
-	if not entry then
-		error("Could not find Shooter entry in catalog")
-	end
+	local tempId = "TestCustomEnemy"
+	local entry = {
+		id = tempId,
+		health = 100,
+		speed = 16,
+		style = {},
+		params = {},
+	}
 
-	-- Create dummy custom model
-	local customModel = Instance.new("Model")
-	customModel.Name = entry.id
+	local template = Instance.new("Model")
+	template.Name = tempId
 	local hrp = Instance.new("Part")
 	hrp.Name = "HumanoidRootPart"
-	hrp.Parent = customModel
-	customModel.PrimaryPart = hrp
+	hrp.Parent = template
+	template.PrimaryPart = hrp
 	local hum = Instance.new("Humanoid")
-	hum.Parent = customModel
-
+	hum.Parent = template
 	local marker = Instance.new("BoolValue")
-	marker.Name = "IsCustomModelMarker"
-	marker.Parent = customModel
+	marker.Name = "IsCustomTemplate"
+	marker.Parent = template
+	template.Parent = modelsFolder
 
-	customModel.Parent = modelsFolder
-
-	-- Run factory
 	local wave = { healthMultiplier = 1, speedMultiplier = 1 }
 	local model = EnemyFactory.create(entry, wave)
 
-	-- Verify it is a clone of the custom model
-	assert(
-		model:FindFirstChild("IsCustomModelMarker"),
-		"Factory did not use the custom model template"
-	)
-	assert(
-		model:GetAttribute(Config.ATTR_ENEMY_ID) == entry.id,
-		"Custom model clone missing attribute"
-	)
+	assert(model:FindFirstChild("IsCustomTemplate"), "Factory did not clone custom template")
+	assert(model:GetAttribute(Config.ATTR_ENEMY_ID) == tempId, "Attribute not set on custom model")
 
-	-- Cleanup
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	assert(humanoid and humanoid.MaxHealth == 100, "Stats not applied to custom model")
+
 	model:Destroy()
-	customModel:Destroy()
+	template:Destroy()
+	if createdFolder then
+		modelsFolder:Destroy()
+	end
 	print("PIPELINE_PASS: enemy-own-model")
 end
 
--- Run tests
-local tests = {
-	{ name = "enemy-default-look", fn = testDefaultLook },
-	{ name = "enemy-own-model", fn = testOwnModel },
-}
+local function runTests()
+	local tests = {
+		{ name = "enemy-default-look", fn = testDefaultLook },
+		{ name = "enemy-own-model", fn = testOwnModel },
+	}
 
-for _, test in ipairs(tests) do
-	local ok, err = pcall(test.fn)
-	if not ok then
-		print(string.format("PIPELINE_FAIL: %s: %s", test.name, tostring(err)))
+	for _, test in ipairs(tests) do
+		local success, err = pcall(test.fn)
+		if not success then
+			print(string.format("PIPELINE_FAIL: %s: %s", test.name, tostring(err)))
+		end
 	end
+
+	Workspace:SetAttribute("TestDone_EnemyFactoryTest", true)
+	print("PIPELINE_DONE")
 end
 
-Workspace:SetAttribute("TestDone_EnemyFactoryTest", true)
-print("PIPELINE_DONE")
+runTests()

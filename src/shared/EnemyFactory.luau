@@ -3,20 +3,19 @@
 FILE: src/shared/EnemyFactory.luau
 OWNER TASK: enemy-factory
 KIND: core
-PURPOSE: Provides the EnemyFactory module that creates enemy models from catalog entries with wave modifiers, and a test script verifying default look creation and custom model cloning.
-USES: ReplicatedStorage/Shared/Config
+PURPOSE: Implements EnemyFactory to create enemy Models from catalog data with wave modifiers, supporting both procedural default looks and custom models from ServerStorage.
+USES: Config
 VALUES USED: ENEMY_MODELS_FOLDER_NAME, TAG_ENEMY, ATTR_ENEMY_ID
-HOW TO CHANGE: Modify createDefaultLook in EnemyFactory.luau to adjust default enemy appearance. Add test cases in EnemyFactoryTest.server.luau for additional style fields.
-HOW TO ADD: New enemy types only need catalog entries; the factory handles them automatically. Custom models are added to ServerStorage.EnemyModels with the enemy's id as name.
+HOW TO CHANGE: Modify createDefaultLook in EnemyFactory.luau to change the default appearance; adjust applyStats to change how wave multipliers affect enemies.
+HOW TO ADD: To add a custom look for an enemy, place a Model named after its entry ID in ServerStorage.EnemyModels with a Humanoid and HumanoidRootPart.
 ]]
-local Config =
-	require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
 local ServerStorage = game:GetService("ServerStorage")
 local CollectionService = game:GetService("CollectionService")
 
 local EnemyFactory = {}
 
--- Creates the default look for an enemy
 local function createDefaultLook(entry: any): Model
 	local model = Instance.new("Model")
 	model.Name = entry.id
@@ -26,7 +25,6 @@ local function createDefaultLook(entry: any): Model
 	local color1 = (style.colors and style.colors[1]) or Color3.new(1, 0, 0)
 	local color2 = (style.colors and style.colors[2]) or Color3.new(0.5, 0, 0)
 
-	-- HumanoidRootPart
 	local hrp = Instance.new("Part")
 	hrp.Name = "HumanoidRootPart"
 	hrp.Size = size
@@ -38,7 +36,6 @@ local function createDefaultLook(entry: any): Model
 	hrp.Parent = model
 	model.PrimaryPart = hrp
 
-	-- Head
 	local head = Instance.new("Part")
 	head.Name = "Head"
 	head.Size = Vector3.new(size.X * 0.6, size.X * 0.6, size.X * 0.6)
@@ -55,14 +52,12 @@ local function createDefaultLook(entry: any): Model
 	weld.Part1 = head
 	weld.Parent = head
 
-	-- Humanoid
 	local humanoid = Instance.new("Humanoid")
 	humanoid.Parent = model
 
 	return model
 end
 
--- Sets the stats on the humanoid based on entry and wave
 local function applyStats(model: Model, entry: any, wave: any)
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	if not humanoid then
@@ -91,14 +86,17 @@ function EnemyFactory.create(entry: any, wave: any): Model
 		customTemplate
 		and customTemplate:IsA("Model")
 		and customTemplate:FindFirstChildOfClass("Humanoid")
-		and customTemplate.PrimaryPart
+		and customTemplate:FindFirstChild("HumanoidRootPart")
 	then
 		model = customTemplate:Clone()
+		if not model.PrimaryPart then
+			model.PrimaryPart = model:FindFirstChild("HumanoidRootPart") :: BasePart
+		end
 	else
 		if customTemplate then
 			warn(
 				string.format(
-					"EnemyFactory: Custom model for %s exists but lacks Humanoid or PrimaryPart. Using default look.",
+					"EnemyFactory: Custom model for %s exists but lacks Humanoid or HumanoidRootPart. Using default look.",
 					entry.id
 				)
 			)
@@ -106,7 +104,6 @@ function EnemyFactory.create(entry: any, wave: any): Model
 		model = createDefaultLook(entry)
 	end
 
-	-- Shared logic for both default and custom
 	applyStats(model, entry, wave)
 	CollectionService:AddTag(model, Config.TAG_ENEMY)
 	model:SetAttribute(Config.ATTR_ENEMY_ID, entry.id)

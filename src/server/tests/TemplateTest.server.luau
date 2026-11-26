@@ -3,11 +3,11 @@
 FILE: src/server/tests/TemplateTest.server.luau
 OWNER TASK: template-test
 KIND: test
-PURPOSE: Generated module.
+PURPOSE: Template test script that validates catalog entries and variant targeting logic, printing PIPELINE_PASS for each test and PIPELINE_DONE at the end.
 USES: Catalog/Enemies, Catalog/Weapons, Catalog/Waves, Variants, Variants/FrontArc, Variants/Spin
 VALUES USED: none
-HOW TO CHANGE: Edit this file or its Config values.
-HOW TO ADD: none
+HOW TO CHANGE: Edit test functions or add new tests in this file; no catalog or variant files should be modified.
+HOW TO ADD: Add new test functions following the same pattern (cleanup, dummy creation, test logic, destroy dummies) and call them from runTests().
 ]]
 local Workspace = game:GetService("Workspace")
 
@@ -81,7 +81,6 @@ local function makeModel(name: string, position: Vector3?)
 end
 
 -- Helper to get only valid weapon entry tables from WeaponCatalog.all()
--- WeaponCatalog.all() is buggy (includes module functions), so we pcall and fall back to direct module iteration.
 local function getWeaponEntries(): { [string]: any }
 	local ok, all = pcall(function()
 		return WeaponCatalog.all()
@@ -98,7 +97,7 @@ local function getWeaponEntries(): { [string]: any }
 		end
 	end
 
-	-- Fallback: iterate the Weapons folder children directly (same as catalog loader does)
+	-- Fallback: iterate the weapons folder children directly (same as catalog loader does)
 	local weaponsFolder = Shared:WaitForChild("Catalog"):WaitForChild("Weapons")
 	local entries = {}
 	for _, child in ipairs(weaponsFolder:GetChildren()) do
@@ -222,11 +221,14 @@ local function testFrontArcTargets()
 
 	if not foundClose then
 		print("PIPELINE_FAIL: front-arc-targets: expected close enemy not found")
-	elseif foundBehind then
+	end
+	if foundBehind then
 		print("PIPELINE_FAIL: front-arc-targets: behind enemy should not be found")
-	elseif foundFar then
+	end
+	if foundFar then
 		print("PIPELINE_FAIL: front-arc-targets: far enemy should not be found")
-	else
+	end
+	if foundClose and not foundBehind and not foundFar then
 		print("PIPELINE_PASS: front-arc-targets")
 	end
 
