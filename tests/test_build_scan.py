@@ -8,39 +8,48 @@ import orchestrate  # noqa: E402
 
 
 class BuildScanTests(unittest.TestCase):
-    def test_read_only_require_of_shared_is_allowed(self):
+    def test_reading_the_catalog_is_refused(self):
+        # Studio's execute_luau refuses require, so no spelling of it can work: all of these are refused
+        # with a message that says why, and the build script has to inline the values instead.
         cases = [
-            # handle on Shared, used only in the require (the contract's form)
+            # handle on Shared
             'local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")\n'
             'local Arenas = require(Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))\n',
-            # handle on the service itself, used only in the require
+            # handle on the service itself
             'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
             'local Arenas = require(ReplicatedStorage.Shared.Catalog.Arenas)\n',
             # inline, no local at all
             'local Arenas = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared")'
             ':WaitForChild("Catalog"):WaitForChild("Arenas"))\n',
-            # two modules from the same handle
-            'local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")\n'
-            'local Arenas = require(Shared.Catalog.Arenas)\n'
-            'local Weapons = require(Shared.Catalog.Weapons)\n',
             # service handle first, Shared built from it
             'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
             'local Shared = ReplicatedStorage:WaitForChild("Shared")\n'
             'local ArenaCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))\n',
-            # one require through the service handle
-            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
-            'local ArenaCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Catalog"))\n',
             # dot access on game
             'local ArenaCatalog = require(game.ReplicatedStorage.Shared.Catalog.Arenas)\n',
-            # a comment that names the service is not a use of it
-            '-- read-only: this file creates nothing in ReplicatedStorage\n'
-            'local ArenaCatalog = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared")'
-            ':WaitForChild("Catalog"):WaitForChild("Arenas"))\n'
-            'print(ArenaCatalog.count())\n',
+            # just a read, no require at all
+            'local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")\n'
+            'local n = Shared:GetChildren()\n',
+            # the other three services
+            'local s = game:GetService("ServerScriptService")\n',
+            'local p = game:GetService("StarterPlayer")\n',
+            'local c = game:GetService("StarterPlayerScripts")\n',
         ]
         for text in cases:
             with self.subTest(text=text):
-                self.assertEqual(orchestrate.scan_build_script(text), [])
+                problems = orchestrate.scan_build_script(text)
+                self.assertTrue(problems)
+                self.assertTrue(any("a Rojo-managed service" in p for p in problems), problems)
+                self.assertTrue(any("refuses require" in p for p in problems), problems)
+
+    def test_comment_naming_a_service_is_not_a_use(self):
+        text = (
+            '-- This file creates nothing in ReplicatedStorage or ServerScriptService\n'
+            'local folder = Instance.new("Folder")\n'
+            'folder.Parent = game:GetService("Workspace")\n'
+            'print("BUILD_OK")\n'
+        )
+        self.assertEqual(orchestrate.scan_build_script(text), [])
 
     def test_parenting_into_replicated_storage_is_refused(self):
         cases = [
@@ -73,22 +82,13 @@ class BuildScanTests(unittest.TestCase):
             # write through the service handle
             'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
             'ReplicatedStorage.Shared.Catalog.Arenas.Name = "x"\n',
-            # require outside Shared
-            'local m = require(game:GetService("ReplicatedStorage"):WaitForChild("Elsewhere"))\n',
-            # the other three services
-            'local s = game:GetService("ServerScriptService")\n',
-            'local p = game:GetService("StarterPlayer")\n',
-            'local c = game:GetService("StarterPlayerScripts")\n',
             # script creation and edits
             'local s = Instance.new("Script")\ns.Source = "print(1)"\n',
             'local m = Instance.new("ModuleScript")\n',
-            # require something else through the service handle
-            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
-            'local m = require(ReplicatedStorage:WaitForChild("Elsewhere"))\n',
-            # write through a Shared handle built from the service handle
-            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
-            'local Shared = ReplicatedStorage:WaitForChild("Shared")\n'
-            'Shared.Catalog.Arenas:Destroy()\n',
+            # network and data services
+            'local h = game:GetService("HttpService")\n',
+            'local d = game:GetService("DataStoreService")\n',
+            'local f = loadstring("print(1)")\n',
         ]
         for text in cases:
             with self.subTest(text=text):

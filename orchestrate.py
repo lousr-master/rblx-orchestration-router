@@ -124,7 +124,8 @@ to create non-script instances (parts, tools, UI, tags, attributes). Rules:
 - It must be safe to run twice: first destroy the instances it creates (find them by exact name), then create them again.
 - Create only what the task lists, with the exact names, tags and properties given.
 - Never create or edit Script, LocalScript or ModuleScript instances, never use .Source or loadstring, and never touch
-  ReplicatedStorage, ServerScriptService or StarterPlayer (Rojo owns those).
+  ReplicatedStorage, ServerScriptService or StarterPlayer (Rojo owns those). Do not require anything: Studio runs
+  the build script on a thread that refuses require, so copy any catalog values you need into the script as plain data.
 - Parent new GUI to StarterGui, new tools to ServerStorage, world parts to Workspace.
 - Start with local FORCE_REBUILD = false; build only what is missing, and rebuild everything when it is true.
 - No waiting, no yielding, no network. End with: print("BUILD_OK")
@@ -212,6 +213,21 @@ def summarize_error(err_text, limit=2):
     return " | ".join(picked)
 
 
+ASSISTANT_FRAME_RE = re.compile(r"(?:[^\s:]*\.rbxm\.[^\s:]+|Assistant\.[^\s:]+):\d+:\s*")
+
+
+def strip_studio_frames(s):
+    # Studio wraps an error in its own frames, e.g.
+    # "...ExecuteLuauTool:101: sabuiltin_Assistant...CommandExecution:54: <the real message>".
+    # Drop them so the message that explains the failure survives the log's line limit.
+    for _ in range(4):
+        new = ASSISTANT_FRAME_RE.sub("", s)
+        if new == s:
+            break
+        s = new
+    return s
+
+
 def log_studio_console_summary(tid, label, text, ok, expected=()):
     if ok:
         extra = ", ".join(expected) if expected else "BUILD_OK"
@@ -220,9 +236,10 @@ def log_studio_console_summary(tid, label, text, ok, expected=()):
     lines = []
     for raw in (text or "").splitlines():
         s = STUDIO_TS_RE.sub("", STUDIO_SUFFIX_RE.sub("", raw.strip())).strip()
+        s = strip_studio_frames(s)
         if s and CONSOLE_ERR_RE.search(s):
-            lines.append(s[:140])
-    for ln in lines[:3]:
+            lines.append(s[:240])
+    for ln in lines[:4]:
         log(f"[{tid}]   studio: {ln}")
 
 
@@ -794,95 +811,26 @@ BUILD_SCRIPT_DENY = [
     (re.compile(r"\b(?:HttpService|MarketplaceService|DataStoreService)\b"), "a network or data service"),
 ]
 
-# A build script may read one thing outside its own code: a require of a module under
-# ReplicatedStorage.Shared. It may hold a local handle on Shared for that require, and it may
-# mention the service in a comment; any other use of a Rojo-managed service stays denied.
+# A build script may not touch a Rojo-managed service at all. Studio runs the script through
+# execute_luau, which refuses to require or read a place module ("The current thread cannot
+# require ..."), so a build script that reads the catalog fails inside Studio with an opaque
+# error. The scan refuses the attempt here, says why, and the model copies the values instead.
 ROJO_SERVICE_DENY = (re.compile(r"\b(?:ServerScriptService|ReplicatedStorage|StarterPlayer|StarterPlayerScripts)\b"),
                      "a Rojo-managed service")
-# game:GetService("ReplicatedStorage"), game.ReplicatedStorage, or a local named ReplicatedStorage
-_SHARED_ROOT = (r"(?:game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)"
-                r"|\bgame\s*\.\s*ReplicatedStorage|\bReplicatedStorage)")
-_SHARED_FETCH = r"(?:\s*:\s*WaitForChild\(\s*[\"']Shared[\"']\s*\)|\s*\.\s*Shared)"
-_SHARED_CHAIN = r"(?:\s*:\s*WaitForChild\(\s*[\"'][^\"'\r\n]+[\"']\s*\)|\s*\.\s*[A-Za-z_]\w*)+"
-_DECL_TAIL = r"[ \t]*(?:--[^\r\n]*)?\r?$"
-_HANDLE_DECL = r"(?m)^[ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*"
-# local ReplicatedStorage = game:GetService("ReplicatedStorage")
-SERVICE_DECL_RE = re.compile(_HANDLE_DECL + r"game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)" + _DECL_TAIL)
-# The contract's form: require(Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))
-SHARED_REQUIRE_RE = re.compile(r"require\s*\(\s*" + _SHARED_ROOT + _SHARED_FETCH + _SHARED_CHAIN + r"\s*\)")
-
-
-def blank_match(match):
-    return re.sub(r"[^\r\n]", " ", match.group(0))
-
-
-def _handle_decl(rhs):
-    return re.compile(_HANDLE_DECL + rhs + _DECL_TAIL)
-
-
-def _require_through(name):
-    return re.compile(r"require\s*\(\s*" + re.escape(name) + _SHARED_CHAIN + r"\s*\)")
-
-
-def _require_shared_through(name):
-    return re.compile(r"require\s*\(\s*" + re.escape(name) + _SHARED_FETCH
-                      + r"(?:" + _SHARED_CHAIN + r")?\s*\)")
+ROJO_SERVICE_HINT = (" Studio's execute_luau runs on a thread that refuses require, so copy the values you "
+                     "need (for example the arena entries) into the script as plain data.")
 
 
 def scan_build_script(text):
-    scrubbed = text
-    handles = []  # locals that hold ReplicatedStorage.Shared; they may appear in a require and nowhere else
-
-    def take(decl_re):
-        nonlocal scrubbed
-        m = decl_re.search(scrubbed)
-        if not m:
-            return None
-        scrubbed = scrubbed[:m.start()] + blank_match(m) + scrubbed[m.end():]
-        return m.group(1)
-
-    def blank(pattern):
-        nonlocal scrubbed
-        scrubbed = pattern.sub(blank_match, scrubbed)
-
-    # local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
-    # local Shared = game.ReplicatedStorage.Shared
-    # local Shared = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"))
-    for rhs in (_SHARED_ROOT + _SHARED_FETCH,
-                r"require\s*\(\s*" + _SHARED_ROOT + _SHARED_FETCH + r"\s*\)"):
-        name = take(_handle_decl(rhs))
-        if name:
-            handles.append(name)
-    # The service handle may be declared first and the Shared handle built from it:
-    #   local ReplicatedStorage = game:GetService("ReplicatedStorage")
-    #   local Shared = ReplicatedStorage:WaitForChild("Shared")
-    service = take(SERVICE_DECL_RE)
-    if service:
-        for rhs in (re.escape(service) + _SHARED_FETCH,
-                    r"require\s*\(\s*" + re.escape(service) + _SHARED_FETCH + r"\s*\)"):
-            name = take(_handle_decl(rhs))
-            if name:
-                handles.append(name)
-    blank(SHARED_REQUIRE_RE)
-    for name in handles:
-        blank(_require_through(name))
-    problems = []
-    for name in handles:
-        rest = strip_luau_comments_and_strings(scrubbed)
-        if re.search(r"\b" + re.escape(name) + r"\b", rest):
-            problems.append(f"Build script uses {name} (ReplicatedStorage.Shared) outside a read-only require, "
-                            "which is not allowed. Remove it.")
-    if service:
-        blank(_require_shared_through(service))
-        rest = strip_luau_comments_and_strings(scrubbed)
-        if re.search(r"\b" + re.escape(service) + r"\b", rest):
-            problems.append(f"Build script uses {service} (a Rojo-managed service) outside a read-only require "
-                            "of ReplicatedStorage.Shared, which is not allowed. Remove it.")
     # Comments are not code: a comment that names a service is not a use of it.
-    scan_text = strip_luau_comments_and_strings(scrubbed, keep_strings=True)
+    scan_text = strip_luau_comments_and_strings(text, keep_strings=True)
+    problems = []
     for rx, what in BUILD_SCRIPT_DENY + [ROJO_SERVICE_DENY]:
         if rx.search(scan_text):
-            problems.append(f"Build script uses {what}, which is not allowed. Remove it.")
+            msg = f"Build script uses {what}, which is not allowed. Remove it."
+            if what == ROJO_SERVICE_DENY[1]:
+                msg += ROJO_SERVICE_HINT
+            problems.append(msg)
     return problems
 
 
@@ -965,8 +913,8 @@ def exec_step(task, cfg, raw_dir, attempt, result, force_build=False):
     finally:
         if tmp_script is not None and tmp_script.exists():
             tmp_script.unlink()
-    (raw_dir / f"{task['id']}.exec{attempt}.txt").write_text(
-        r.stdout + "\n--- stderr ---\n" + r.stderr, encoding="utf-8")
+    out_file = raw_dir / f"{task['id']}.exec{attempt}.txt"
+    out_file.write_text(r.stdout + "\n--- stderr ---\n" + r.stderr, encoding="utf-8")
     if r.returncode == 0:
         result["studio_build"] = "built"
         if force_build:
@@ -976,6 +924,7 @@ def exec_step(task, cfg, raw_dir, attempt, result, force_build=False):
     if r.returncode == 2:
         result["studio_build"] = f"script error (round {attempt})"
         log_studio_console_summary(task["id"], "studio_exec", r.stdout or r.stderr, False)
+        log(f"[{task['id']}]   full output: {out_file}")
         return ("Studio build FAILED. The build script ran in Studio and reported:\n"
                 + (r.stdout.strip() or r.stderr.strip())[-CONSOLE_TAIL_CHARS:])
     result.update(status="needs_review", studio_build="could not run", errors=[
@@ -1840,6 +1789,8 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     lit_warnings = check_literal_warnings(files_dict)
     if log_label:
         log(f"[{log_label}] config check: {cfg_status}")
+        for cfg_err in cfg_errs[:2]:
+            log(f"[{log_label}]   {cfg_err}")
         if lit_warnings:
             log(f"[{log_label}] literal warnings: {len(lit_warnings)}")
         if loader_warns:
