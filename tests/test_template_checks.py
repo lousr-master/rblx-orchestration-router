@@ -393,7 +393,8 @@ class TemplateChecksTests(unittest.TestCase):
         self.assertIn("- header check: pass", rep)
         self.assertIn("- config check: skipped: Config not yet written", rep)
         self.assertIn("- literal warnings: 6", rep)
-        self.assertIn("- check_contract_modules: WARNING: skipped (no Modules section)", rep)
+        # contract_status is prefixed with the contract file now that phase slices are checked too
+        self.assertRegex(rep, r"- check_contract_modules: \S*CONTRACT\.md: WARNING: skipped \(no Modules section\)")
         self.assertEqual(rep.count("literal warning: src/shared/Core.luau:"), 5)
         self.assertTrue((self.dir / "docs" / "MAP.md").exists())
 
@@ -647,12 +648,21 @@ class TemplateChecksTests(unittest.TestCase):
         self.assertEqual(hdr2["PURPOSE"], "Displays wave status.")
         self.assertEqual(hdr2["VALUES USED"], "MAX_WAVES")
 
-        # run_template_checks does not fail on missing header (6.1 removed)
+        # run_template_checks does not fail on a missing header (6.1 removed), but the report
+        # must print what the header check actually found, not a fixed word
         tc = self.mod.run_template_checks(
             {"src/shared/Core.luau": "--!strict\nreturn {}\n"}, [], {}, root=self.dir
         )
-        self.assertEqual(tc["header_check"], "generated")
+        self.assertTrue(tc["header_check"].startswith("fail"), tc["header_check"])
         self.assertEqual(tc["errors"], [])
+
+        good_header = make_file("src/shared/Core.luau", "t1", "core")
+        tc_ok = self.mod.run_template_checks(
+            {"src/shared/Core.luau": good_header}, [], {}, root=self.dir, expected_owner="t1"
+        )
+        self.assertEqual(tc_ok["header_check"], "pass")
+        self.assertEqual(tc_ok["errors"], [])
+        self.assertIn("src/shared/Core.luau", tc_ok["headers"])
 
     # Item 16.4: MAP.md catalog count excludes init.luau
     def test_map_catalog_count_excludes_init_item16_4(self):

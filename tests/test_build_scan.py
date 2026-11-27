@@ -28,6 +28,26 @@ class BuildScanTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(orchestrate.scan_build_script(text), [])
 
+    def test_parenting_into_replicated_storage_is_refused(self):
+        cases = [
+            'local part = Instance.new("Part")\n'
+            'part.Parent = game:GetService("ReplicatedStorage")\n',
+            'local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")\n'
+            'local arenas = Shared:WaitForChild("Catalog"):WaitForChild("Arenas")\n'
+            'Instance.new("Folder").Parent = arenas\n',
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                problems = orchestrate.scan_build_script(text)
+                self.assertTrue(problems)
+                self.assertTrue(any("not allowed" in p for p in problems), problems)
+
+    def test_source_use_is_refused(self):
+        for text in ('local s = workspace.Foo.Source\n', 'local s = x\nprint(s.Source)\n'):
+            with self.subTest(text=text):
+                problems = orchestrate.scan_build_script(text)
+                self.assertTrue(any(".Source" in p for p in problems), problems)
+
     def test_writes_and_script_creation_stay_denied(self):
         cases = [
             # parent a part into ReplicatedStorage

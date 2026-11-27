@@ -1799,11 +1799,20 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
             log(f"[{log_label}] literal warnings: {len(lit_warnings)}")
         if loader_warns:
             log(f"[{log_label}] loader warnings: {len(loader_warns)}")
+    headers, header_errs = check_headers(files_dict, expected_owner=expected_owner, owner_by_path=owner_by_path)
+    if not files_dict:
+        header_status = "not run"
+    elif header_errs:
+        header_status = "fail: " + header_errs[0]
+        if len(header_errs) > 1:
+            header_status += f" (+{len(header_errs) - 1} more)"
+    else:
+        header_status = "pass"
     all_errs = cfg_errs + slash_errs
     all_warns = lit_warnings + loader_warns
     return {
-        "headers": {},
-        "header_check": "generated",
+        "headers": headers,
+        "header_check": header_status,
         "config_check": cfg_status,
         "config_missing_names": cfg_missing,
         "config_defined_names": cfg_defined,

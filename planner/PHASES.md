@@ -29,6 +29,7 @@ Use this file when a plan has more than 12 tasks, or when a layer depends on a l
 13. A phase never rewrites files of an earlier phase, except through rule 8.
 14. Prefer one general variant that reads its entry (for example a Boss variant with a list of phases) to many variants that are almost the same.
 15. After each phase, record in GAME_STATE.md: the result, the gate outcome, and the names added.
+18. Each task has a gate test that fails if the new behavior of the task is missing. A test that also passes on the old behavior is not a gate. Test results from the built world are compared with the catalog entries, not with fixed numbers.
 
 ## Questions the planner asks before it splits
 - Which feature areas does the plan add?
