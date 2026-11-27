@@ -791,15 +791,54 @@ BUILD_SCRIPT_DENY = [
     (re.compile(r"\.Source\b"), ".Source (script contents)"),
     (re.compile(r"\bloadstring\b"), "loadstring"),
     (re.compile(r"[\"'](?:Script|LocalScript|ModuleScript)[\"']"), "a Script, LocalScript or ModuleScript class name"),
-    (re.compile(r"\b(?:ServerScriptService|ReplicatedStorage|StarterPlayer|StarterPlayerScripts)\b"),
-     "a Rojo-managed service"),
     (re.compile(r"\b(?:HttpService|MarketplaceService|DataStoreService)\b"), "a network or data service"),
 ]
 
+# A build script may read one thing outside its own code: a require of a module under
+# ReplicatedStorage.Shared. Any other use of a Rojo-managed service stays denied.
+ROJO_SERVICE_DENY = (re.compile(r"\b(?:ServerScriptService|ReplicatedStorage|StarterPlayer|StarterPlayerScripts)\b"),
+                     "a Rojo-managed service")
+_SHARED_ROOT = r"(?:game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)|ReplicatedStorage)"
+_SHARED_FETCH = r"(?:\s*:\s*WaitForChild\(\s*[\"']Shared[\"']\s*\)|\s*\.\s*Shared)"
+_SHARED_CHAIN = r"(?:\s*:\s*WaitForChild\(\s*[\"'][^\"'\r\n]+[\"']\s*\)|\s*\.\s*[A-Za-z_]\w*)+"
+# Declarations that only hold a handle to Shared; the handle may appear in the require below and nowhere else.
+_SHARED_BINDINGS = (
+    (re.compile(r"(?m)^[ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*" + _SHARED_ROOT + _SHARED_FETCH
+                + r"[ \t]*(?:--[^\r\n]*)?\r?$"),
+     r"require\s*\(\s*{name}" + _SHARED_CHAIN + r"\s*\)"),
+    (re.compile(r"(?m)^[ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*"
+                + r"game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)[ \t]*(?:--[^\r\n]*)?\r?$"),
+     r"require\s*\(\s*{name}\s*\.\s*Shared" + _SHARED_CHAIN + r"\s*\)"),
+)
+SHARED_REQUIRE_RE = re.compile(r"require\s*\(\s*" + _SHARED_ROOT + _SHARED_FETCH + _SHARED_CHAIN + r"\s*\)")
+
+
+def blank_match(match):
+    return re.sub(r"[^\r\n]", " ", match.group(0))
+
 
 def scan_build_script(text):
-    return [f"Build script uses {what}, which is not allowed. Remove it." for rx, what in BUILD_SCRIPT_DENY
-            if rx.search(text)]
+    scrubbed = text
+    holds = []
+    for decl_re, require_template in _SHARED_BINDINGS:
+        m = decl_re.search(scrubbed)
+        if not m:
+            continue
+        name = m.group(1)
+        scrubbed = scrubbed[:m.start()] + blank_match(m) + scrubbed[m.end():]
+        holds.append((name, re.compile(require_template.format(name=re.escape(name)))))
+    scrubbed = SHARED_REQUIRE_RE.sub(blank_match, scrubbed)
+    problems = []
+    for name, require_re in holds:
+        scrubbed = require_re.sub(blank_match, scrubbed)
+        rest = strip_luau_comments_and_strings(scrubbed)
+        if re.search(r"\b" + re.escape(name) + r"\b", rest):
+            problems.append(f"Build script uses {name} (ReplicatedStorage.Shared) outside a read-only require, "
+                            "which is not allowed. Remove it.")
+    for rx, what in BUILD_SCRIPT_DENY + [ROJO_SERVICE_DENY]:
+        if rx.search(scrubbed):
+            problems.append(f"Build script uses {what}, which is not allowed. Remove it.")
+    return problems
 
 
 FORCE_REBUILD_FALSE_RE = re.compile(r"^([ \t]*)local[ \t]+FORCE_REBUILD[ \t]*=[ \t]*false([ \t]*(?:--.*)?)$")
