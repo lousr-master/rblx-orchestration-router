@@ -213,6 +213,14 @@ def summarize_error(err_text, limit=2):
     return " | ".join(picked)
 
 
+def attempt_log_lines(err_text, head_chars=100, detail_lines=3, detail_chars=200):
+    # The first line names the check ("Selene (lint):"), the reason is on the lines after it, so the
+    # attempt log would otherwise print the header and nothing else.
+    lines = [ln.strip() for ln in (err_text or "").splitlines() if ln.strip()]
+    if not lines:
+        return []
+    return [lines[0][:head_chars]] + [ln[:detail_chars] for ln in lines[1:1 + detail_lines]]
+
 ASSISTANT_FRAME_RE = re.compile(r"(?:[^\s:]*\.rbxm\.[^\s:]+|Assistant\.[^\s:]+):\d+:\s*")
 
 
@@ -817,8 +825,8 @@ BUILD_SCRIPT_DENY = [
 # error. The scan refuses the attempt here, says why, and the model copies the values instead.
 ROJO_SERVICE_DENY = (re.compile(r"\b(?:ServerScriptService|ReplicatedStorage|StarterPlayer|StarterPlayerScripts)\b"),
                      "a Rojo-managed service")
-ROJO_SERVICE_HINT = (" Studio's execute_luau runs on a thread that refuses require, so copy the values you "
-                     "need (for example the arena entries) into the script as plain data.")
+ROJO_SERVICE_HINT = ("Studio's execute_luau runs on a thread that refuses require, so copy the values you "
+                    "need (for example the arena entries) into the script as plain data.")
 
 
 def scan_build_script(text):
@@ -829,7 +837,7 @@ def scan_build_script(text):
         if rx.search(scan_text):
             msg = f"Build script uses {what}, which is not allowed. Remove it."
             if what == ROJO_SERVICE_DENY[1]:
-                msg += ROJO_SERVICE_HINT
+                msg += "\n" + ROJO_SERVICE_HINT
             problems.append(msg)
     return problems
 
@@ -2467,7 +2475,9 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
             result["status"] = "ok"
             return result
         format_problem = any(e.startswith(("Missing required file blocks", "File '")) for e in errors)
-        log(f"[{task['id']}] attempt {attempt} failed: {errors[0].splitlines()[0][:100]}")
+        for idx, ln in enumerate(attempt_log_lines(errors[0])):
+            log(f"[{task['id']}] attempt {attempt} failed: {ln}" if idx == 0
+                else f"[{task['id']}]   {ln}")
         cfg_hint = (
             f"\nDefined Config names: {', '.join(cfg_defined_names[:200])}"
             if curr_missing_cfg else ""

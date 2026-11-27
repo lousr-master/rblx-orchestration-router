@@ -95,5 +95,27 @@ class BuildScanTests(unittest.TestCase):
                 self.assertTrue(orchestrate.scan_build_script(text))
 
 
+class AttemptLogTests(unittest.TestCase):
+    # The attempt log shows the first line of the failure plus a few detail lines: a lint error is
+    # only a header on its first line, and the Rojo refusal carries its reason on the second.
+    def test_lint_header_keeps_its_detail(self):
+        err = ("Selene (lint):\nsrc/shared/Feat.luau:3:3: unused variable `x`\n"
+               "src/shared/Feat.luau:9:1: undefined variable `y`\n")
+        lines = orchestrate.attempt_log_lines(err)
+        self.assertEqual(lines[0], "Selene (lint):")
+        self.assertIn("unused variable", lines[1])
+        self.assertIn("undefined variable", lines[2])
+
+    def test_a_single_line_error_stays_one_line(self):
+        self.assertEqual(orchestrate.attempt_log_lines("Studio build FAILED. x"),
+                         ["Studio build FAILED. x"])
+
+    def test_the_rojo_reason_is_its_own_line(self):
+        problems = orchestrate.scan_build_script('local r = game:GetService("ReplicatedStorage")\n')
+        self.assertEqual(problems[0].splitlines()[0],
+                         "Build script uses a Rojo-managed service, which is not allowed. Remove it.")
+        self.assertIn("refuses require", problems[0].splitlines()[1])
+
+
 if __name__ == "__main__":
     unittest.main()
