@@ -795,21 +795,20 @@ BUILD_SCRIPT_DENY = [
 ]
 
 # A build script may read one thing outside its own code: a require of a module under
-# ReplicatedStorage.Shared. Any other use of a Rojo-managed service stays denied.
+# ReplicatedStorage.Shared. It may hold a local handle on Shared for that require, and it may
+# mention the service in a comment; any other use of a Rojo-managed service stays denied.
 ROJO_SERVICE_DENY = (re.compile(r"\b(?:ServerScriptService|ReplicatedStorage|StarterPlayer|StarterPlayerScripts)\b"),
                      "a Rojo-managed service")
-_SHARED_ROOT = r"(?:game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)|ReplicatedStorage)"
+# game:GetService("ReplicatedStorage"), game.ReplicatedStorage, or a local named ReplicatedStorage
+_SHARED_ROOT = (r"(?:game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)"
+                r"|\bgame\s*\.\s*ReplicatedStorage|\bReplicatedStorage)")
 _SHARED_FETCH = r"(?:\s*:\s*WaitForChild\(\s*[\"']Shared[\"']\s*\)|\s*\.\s*Shared)"
 _SHARED_CHAIN = r"(?:\s*:\s*WaitForChild\(\s*[\"'][^\"'\r\n]+[\"']\s*\)|\s*\.\s*[A-Za-z_]\w*)+"
-# Declarations that only hold a handle to Shared; the handle may appear in the require below and nowhere else.
-_SHARED_BINDINGS = (
-    (re.compile(r"(?m)^[ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*" + _SHARED_ROOT + _SHARED_FETCH
-                + r"[ \t]*(?:--[^\r\n]*)?\r?$"),
-     r"require\s*\(\s*{name}" + _SHARED_CHAIN + r"\s*\)"),
-    (re.compile(r"(?m)^[ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*"
-                + r"game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)[ \t]*(?:--[^\r\n]*)?\r?$"),
-     r"require\s*\(\s*{name}\s*\.\s*Shared" + _SHARED_CHAIN + r"\s*\)"),
-)
+_DECL_TAIL = r"[ \t]*(?:--[^\r\n]*)?\r?$"
+_HANDLE_DECL = r"(?m)^[ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*"
+# local ReplicatedStorage = game:GetService("ReplicatedStorage")
+SERVICE_DECL_RE = re.compile(_HANDLE_DECL + r"game:GetService\(\s*[\"']ReplicatedStorage[\"']\s*\)" + _DECL_TAIL)
+# The contract's form: require(Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))
 SHARED_REQUIRE_RE = re.compile(r"require\s*\(\s*" + _SHARED_ROOT + _SHARED_FETCH + _SHARED_CHAIN + r"\s*\)")
 
 
@@ -817,26 +816,72 @@ def blank_match(match):
     return re.sub(r"[^\r\n]", " ", match.group(0))
 
 
+def _handle_decl(rhs):
+    return re.compile(_HANDLE_DECL + rhs + _DECL_TAIL)
+
+
+def _require_through(name):
+    return re.compile(r"require\s*\(\s*" + re.escape(name) + _SHARED_CHAIN + r"\s*\)")
+
+
+def _require_shared_through(name):
+    return re.compile(r"require\s*\(\s*" + re.escape(name) + _SHARED_FETCH
+                      + r"(?:" + _SHARED_CHAIN + r")?\s*\)")
+
+
 def scan_build_script(text):
     scrubbed = text
-    holds = []
-    for decl_re, require_template in _SHARED_BINDINGS:
+    handles = []  # locals that hold ReplicatedStorage.Shared; they may appear in a require and nowhere else
+
+    def take(decl_re):
+        nonlocal scrubbed
         m = decl_re.search(scrubbed)
         if not m:
-            continue
-        name = m.group(1)
+            return None
         scrubbed = scrubbed[:m.start()] + blank_match(m) + scrubbed[m.end():]
-        holds.append((name, re.compile(require_template.format(name=re.escape(name)))))
-    scrubbed = SHARED_REQUIRE_RE.sub(blank_match, scrubbed)
+        return m.group(1)
+
+    def blank(pattern):
+        nonlocal scrubbed
+        scrubbed = pattern.sub(blank_match, scrubbed)
+
+    # local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+    # local Shared = game.ReplicatedStorage.Shared
+    # local Shared = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"))
+    for rhs in (_SHARED_ROOT + _SHARED_FETCH,
+                r"require\s*\(\s*" + _SHARED_ROOT + _SHARED_FETCH + r"\s*\)"):
+        name = take(_handle_decl(rhs))
+        if name:
+            handles.append(name)
+    # The service handle may be declared first and the Shared handle built from it:
+    #   local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    #   local Shared = ReplicatedStorage:WaitForChild("Shared")
+    service = take(SERVICE_DECL_RE)
+    if service:
+        for rhs in (re.escape(service) + _SHARED_FETCH,
+                    r"require\s*\(\s*" + re.escape(service) + _SHARED_FETCH + r"\s*\)"):
+            name = take(_handle_decl(rhs))
+            if name:
+                handles.append(name)
+    blank(SHARED_REQUIRE_RE)
+    for name in handles:
+        blank(_require_through(name))
     problems = []
-    for name, require_re in holds:
-        scrubbed = require_re.sub(blank_match, scrubbed)
+    for name in handles:
         rest = strip_luau_comments_and_strings(scrubbed)
         if re.search(r"\b" + re.escape(name) + r"\b", rest):
             problems.append(f"Build script uses {name} (ReplicatedStorage.Shared) outside a read-only require, "
                             "which is not allowed. Remove it.")
+    if service:
+        blank(_require_shared_through(service))
+        rest = strip_luau_comments_and_strings(scrubbed)
+        if re.search(r"\b" + re.escape(service) + r"\b", rest):
+            problems.append(f"Build script uses {service} (a Rojo-managed service) outside a read-only require "
+                            "of ReplicatedStorage.Shared, which is not allowed. Remove it.")
+    # Comments are not code: a comment that names a service is not a use of it.
+    scan_text = strip_luau_comments_and_strings(scrubbed, keep_strings=True)
     for rx, what in BUILD_SCRIPT_DENY + [ROJO_SERVICE_DENY]:
-        if rx.search(scrubbed):
+        if rx.search(scan_text):
             problems.append(f"Build script uses {what}, which is not allowed. Remove it.")
     return problems
 
@@ -973,7 +1018,7 @@ def load_template_rules():
     return text
 
 
-def strip_luau_comments_and_strings(text):
+def strip_luau_comments_and_strings(text, keep_strings=False):
     out = []
     i, n = 0, len(text)
     while i < n:
@@ -1020,7 +1065,7 @@ def strip_luau_comments_and_strings(text):
                         j += 1
                     break
                 j += 1
-            out.append("".join("\n" if c == "\n" else " " for c in text[i:j]))
+            out.append(text[i:j] if keep_strings else "".join("\n" if c == "\n" else " " for c in text[i:j]))
             i = j
             continue
         out.append(ch)

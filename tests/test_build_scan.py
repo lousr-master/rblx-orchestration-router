@@ -23,6 +23,20 @@ class BuildScanTests(unittest.TestCase):
             'local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")\n'
             'local Arenas = require(Shared.Catalog.Arenas)\n'
             'local Weapons = require(Shared.Catalog.Weapons)\n',
+            # service handle first, Shared built from it
+            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
+            'local Shared = ReplicatedStorage:WaitForChild("Shared")\n'
+            'local ArenaCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))\n',
+            # one require through the service handle
+            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
+            'local ArenaCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Catalog"))\n',
+            # dot access on game
+            'local ArenaCatalog = require(game.ReplicatedStorage.Shared.Catalog.Arenas)\n',
+            # a comment that names the service is not a use of it
+            '-- read-only: this file creates nothing in ReplicatedStorage\n'
+            'local ArenaCatalog = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared")'
+            ':WaitForChild("Catalog"):WaitForChild("Arenas"))\n'
+            'print(ArenaCatalog.count())\n',
         ]
         for text in cases:
             with self.subTest(text=text):
@@ -68,6 +82,13 @@ class BuildScanTests(unittest.TestCase):
             # script creation and edits
             'local s = Instance.new("Script")\ns.Source = "print(1)"\n',
             'local m = Instance.new("ModuleScript")\n',
+            # require something else through the service handle
+            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
+            'local m = require(ReplicatedStorage:WaitForChild("Elsewhere"))\n',
+            # write through a Shared handle built from the service handle
+            'local ReplicatedStorage = game:GetService("ReplicatedStorage")\n'
+            'local Shared = ReplicatedStorage:WaitForChild("Shared")\n'
+            'Shared.Catalog.Arenas:Destroy()\n',
         ]
         for text in cases:
             with self.subTest(text=text):
