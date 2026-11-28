@@ -1625,6 +1625,218 @@ def scan_config_or_literals(root=ROOT):
     return check_config_or_literals(files)
 
 
+LIMIT_MEASURE_RE = re.compile(r"^extent(?::([xyz]|max))?$")
+CONFIG_LIMIT_TOKEN_RE = re.compile(r"^Config\.([A-Za-z_][A-Za-z0-9_]*)$")
+
+
+def parse_contract_limits(contract_text):
+    """Rows of the optional '## Limits' table: [(catalog, measure, limit)]; empty when absent."""
+    text = (contract_text or "").replace("\r\n", "\n")
+    idx = text.find("\n## Limits")
+    if idx == -1:
+        return []
+    section = text[idx + 1:].split("\n## ", 1)[0]
+    rows = []
+    for raw in section.splitlines()[1:]:
+        cells = [c.strip() for c in raw.strip().strip("|").split("|")]
+        if len(cells) < 3 or not cells[0] or cells[0].lower() == "catalog":
+            continue
+        if set(cells[0]) <= set("-: "):
+            continue
+        rows.append((cells[0], cells[1], cells[2]))
+    return rows
+
+
+def _parts_body(text):
+    """The list body of 'parts = { ... }' in look, or None."""
+    m = re.search(r"\bparts\s*=\s*\{", text)
+    if not m:
+        return None
+    start = m.end() - 1
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:i]
+    return None
+
+
+def _split_top_tables(body):
+    """The top-level { ... } blocks of a Luau table list body."""
+    out, i, n = [], 0, len(body)
+    while i < n:
+        if body[i] != "{":
+            i += 1
+            continue
+        depth, j = 0, i
+        while j < n:
+            if body[j] == "{":
+                depth += 1
+            elif body[j] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        out.append(body[i + 1:j])
+        i = j + 1
+    return out
+
+
+def _triple(block, key, default=None):
+    m = re.search(rf"\b{key}\s*=\s*\{{([^}}]*)\}}", block)
+    if not m:
+        if default is not None:
+            return default
+        return f"a part has no {key}"
+    vals = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", m.group(1))]
+    if len(vals) != 3:
+        return f"a part {key} is not three numbers"
+    return tuple(vals)
+
+
+def _turn(a, b, deg):
+    k = int(round((deg % 360) / 90)) % 4
+    if k == 0:
+        return a, b
+    if k == 1:
+        return -b, a
+    if k == 2:
+        return -a, -b
+    return b, -a
+
+
+def _rotate_point(p, rot):
+    x, y, z = p
+    y, z = _turn(y, z, rot[0])
+    z, x = _turn(z, x, rot[1])
+    x, y = _turn(x, y, rot[2])
+    return (x, y, z)
+
+
+def catalog_look_extent(text):
+    """[x, y, z] extents of look.parts, or (None, reason) when they cannot be exact.
+
+    A part rotated to anything other than a multiple of 90 degrees has bounds that are not a
+    simple box, so the entry is reported and skipped instead of guessed.
+    """
+    body = _parts_body(strip_luau_comments_and_strings(text, keep_strings=True))
+    if body is None:
+        return None, "no look.parts table"
+    blocks = _split_top_tables(body)
+    if not blocks:
+        return None, "look.parts is empty"
+    lo, hi = [float("inf")] * 3, [float("-inf")] * 3
+    for blk in blocks:
+        size = _triple(blk, "size")
+        if isinstance(size, str):
+            return None, size
+        off = _triple(blk, "offset", (0.0, 0.0, 0.0))
+        rot = _triple(blk, "rotation", (0.0, 0.0, 0.0))
+        for v in (off, rot):
+            if isinstance(v, str):
+                return None, v
+        for ang in rot:
+            if ang % 90 != 0:
+                return None, f"a part is rotated {ang:g} degrees, so its bounds are not exact"
+        for sx in (-size[0] / 2.0, size[0] / 2.0):
+            for sy in (-size[1] / 2.0, size[1] / 2.0):
+                for sz in (-size[2] / 2.0, size[2] / 2.0):
+                    p = _rotate_point((sx, sy, sz), rot)
+                    for k in range(3):
+                        v = p[k] + off[k]
+                        lo[k] = min(lo[k], v)
+                        hi[k] = max(hi[k], v)
+    return [hi[k] - lo[k] for k in range(3)], ""
+
+
+def config_number(root, rel, name):
+    """The numeric literal a Config field is set to, or None."""
+    try:
+        text = strip_luau_comments_and_strings(read_text(root / rel))
+    except (OSError, UnicodeDecodeError):
+        return None
+    m = re.search(rf"\b{re.escape(name)}\s*=\s*(-?\d+(?:\.\d+)?)\b", text)
+    return float(m.group(1)) if m else None
+
+
+def resolve_limit_token(token, fields, root=ROOT):
+    """(value, message, is_literal) for a Limits row's limit cell."""
+    tok = (token or "").strip()
+    m = CONFIG_LIMIT_TOKEN_RE.match(tok)
+    if m:
+        name = m.group(1)
+        if name not in (fields or {}):
+            return None, f"Config.{name} is not defined in Config", False
+        value = config_number(root, fields[name], name)
+        if value is None:
+            return None, f"Config.{name} is not set to a number", False
+        return value, "", False
+    try:
+        return float(tok), "", True
+    except ValueError:
+        return None, f"limit '{tok}' is neither Config.NAME nor a number", False
+
+
+def check_catalog_limits(files_dict, contract_text, root=ROOT, require_match=False):
+    """Fail entries that measure over a '## Limits' row; report every entry that cannot be measured.
+
+    Only the entries in files_dict are measured, so a task is failed for the entries it writes.
+    With require_match (the whole-tree scan) a row that matches no entry is an error, because it
+    would otherwise quietly protect nothing.
+    """
+    rows = parse_contract_limits(contract_text)
+    if not rows:
+        return [], []
+    fields, _load_errs, _exists = load_config_fields(root)
+    errors, warnings = [], []
+    for folder, measure, token in rows:
+        m = LIMIT_MEASURE_RE.match((measure or "").strip())
+        if not m:
+            errors.append(f"limits: {folder}: measure '{measure}' is not extent or extent:x|y|z|max")
+            continue
+        axis = m.group(1) or "max"
+        limit, msg, is_literal = resolve_limit_token(token, fields, root=root)
+        if limit is None:
+            errors.append(f"limits: {folder}: {msg}")
+            continue
+        if is_literal:
+            warnings.append(f"limits: {folder}: the limit is the literal {token.strip()}; "
+                            "declare it in Config and reference Config.NAME")
+        prefix = f"src/shared/Catalog/{folder}/"
+        entries = [(rel, txt) for rel, txt in sorted((files_dict or {}).items())
+                   if rel.startswith(prefix) and not rel.endswith("/init.luau")]
+        if not entries:
+            if require_match:
+                errors.append(f"limits: no {prefix} entries match the Limits row for {folder}")
+            continue
+        for rel, text in entries:
+            extents, why = catalog_look_extent(text)
+            if extents is None:
+                warnings.append(f"limits: {rel}: not measured: {why}")
+                continue
+            value = max(extents) if axis == "max" else extents["xyz".index(axis)]
+            if value > limit + 1e-9:
+                errors.append(
+                    f"limits: {rel}: extent along {axis} is {value:g}, over "
+                    f"{token.strip()} = {limit:g} ({folder})"
+                )
+    return errors, warnings
+
+
+def scan_catalog_limits(contract_text, root=ROOT):
+    """The same rows over every catalog entry on disk, for the startup report."""
+    if not parse_contract_limits(contract_text):
+        return [], []
+    files = {}
+    for rel in list_project_luau_files_in(root):
+        if rel.startswith("src/shared/Catalog/"):
+            files[rel] = read_text(root / rel)
+    return check_catalog_limits(files, contract_text, root=root, require_match=True)
+
+
 def check_contract_modules_phased(tasks, phases, root=ROOT):
     """Check Modules table in base contract and every existing phase slice."""
     base_p = base_contract_path(root)
@@ -1966,8 +2178,9 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     owner_task = next((t for t in tasks or () if t.get("id") == expected_owner), None)
     name_errs = check_config_names_complete(contract_text, owner_task, root=root)
     or_errs = check_config_or_literals(files_dict)
-    if name_errs or or_errs:
-        cfg_errs = cfg_errs + name_errs + or_errs
+    lim_errs, lim_warns = check_catalog_limits(files_dict, contract_text, root=root)
+    if name_errs or or_errs or lim_errs:
+        cfg_errs = cfg_errs + name_errs + or_errs + lim_errs
         cfg_status = f"ERROR ({len(cfg_errs)})"
     slash_errs = check_child_name_slashes(files_dict)
     loader_warns = check_loader_init(files_dict)
@@ -1990,7 +2203,7 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     else:
         header_status = "pass"
     all_errs = cfg_errs + slash_errs
-    all_warns = lit_warnings + loader_warns
+    all_warns = lit_warnings + loader_warns + lim_warns
     return {
         "headers": headers,
         "header_check": header_status,
@@ -3230,6 +3443,8 @@ def main():
     check_output_conflicts(tasks)
     warn_checkers()
     for msg in scan_config_or_literals(ROOT):
+        log(f"WARNING: {msg}")
+    for msg in sum((list(x) for x in scan_catalog_limits(contract, ROOT)), []):
         log(f"WARNING: {msg}")
     gaps = data_test_gaps(selected)
     if gaps:

@@ -945,6 +945,51 @@ class TemplateChecksTests(unittest.TestCase):
         hits = self.mod.scan_config_or_literals(self.dir)
         self.assertTrue(any(h.startswith("config check: src/shared/Bad.luau:1: Config.") for h in hits), hits)
 
+    # Item C: an opt-in '## Limits' row measures catalog entries in Python
+    def test_catalog_limits_item_c(self):
+        whirl = (
+            "return {\n  look = {\n    parts = {\n"
+            "      { size = { 0.5, 0.5, 8 }, offset = { 0, 0, 0 }, rotation = { 0, 0, 0 }, hit = true },\n"
+            "      { size = { 0.5, 0.5, 4 }, offset = { 0, 0, -6 }, rotation = { 0, 180, 0 } },\n"
+            "    },\n  },\n}\n"
+        )
+        sword = (
+            "return {\n  look = {\n    parts = {\n"
+            "      { size = { 0.5, 0.5, 8 }, offset = { 0, 0, 0 }, rotation = { 0, 0, 0 } },\n"
+            "      { size = { 2, 0.5, 0.5 }, offset = { -1, 0, 0 } },\n"
+            "      { size = { 0.5, 0.5, 1.5 }, offset = { 0, 0, -2 } },\n"
+            "      { size = { 0.5, 0.5, 0.5 }, offset = { 0, 0, -3.5 } },\n"
+            "    },\n  },\n}\n"
+        )
+        # Fixed cases: the blade plus the counterweight behind the grip is 12 studs long.
+        self.assertEqual(self.mod.catalog_look_extent(whirl)[0][2], 12)
+        self.assertEqual(self.mod.catalog_look_extent(sword)[0][2], 8)
+        # A part off the axes is not guessed: the entry is reported instead.
+        tilted = whirl.replace("{ 0, 180, 0 }", "{ 0, 45, 0 }")
+        ext, why = self.mod.catalog_look_extent(tilted)
+        self.assertIsNone(ext)
+        self.assertIn("45", why)
+        (self.dir / "src" / "shared" / "Config").mkdir(parents=True, exist_ok=True)
+        (self.dir / "src" / "shared" / "Config" / "Combat.luau").write_text(
+            "local Combat = {}\nCombat.WEAPON_MAX_LENGTH = 8 -- EDIT: longest weapon, studs\n"
+            "return Combat\n", encoding="utf-8")
+        (self.dir / "src" / "shared" / "Config" / "init.luau").write_text(
+            "local Config = {}\nreturn Config\n", encoding="utf-8")
+        contract = ("# CONTRACT\n\n## Limits\n\n| Catalog | Measure | Limit |\n"
+                    "| --- | --- | --- |\n| Weapons | extent:z | Config.WEAPON_MAX_LENGTH |\n")
+        files = {"src/shared/Catalog/Weapons/Whirl.luau": whirl,
+                 "src/shared/Catalog/Weapons/Sword.luau": sword}
+        errs, warns = self.mod.check_catalog_limits(files, contract, root=self.dir)
+        self.assertEqual(len(errs), 1, (errs, warns))
+        self.assertIn("Whirl.luau: extent along z is 12", errs[0])
+        self.assertIn("Config.WEAPON_MAX_LENGTH = 8", errs[0])
+        self.assertEqual(warns, [])
+        # Without a Limits table the whole check is inert.
+        self.assertEqual(self.mod.check_catalog_limits(files, "# CONTRACT\n"), ([], []))
+        # A row that matches no entry protects nothing, so the tree scan says so.
+        errs2, _warns2 = self.mod.scan_catalog_limits(contract, self.dir)
+        self.assertTrue(any("no src/shared/Catalog/Weapons/" in e for e in errs2), errs2)
+
     # Item B2: a task that writes catalog entries must declare a test it owns
     def test_require_data_tests_item_b2(self):
         tasks = [
