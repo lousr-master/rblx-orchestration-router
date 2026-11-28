@@ -215,6 +215,61 @@ class TemplateChecksTests(unittest.TestCase):
             ("pass", []),
         )
 
+    # Config-owning tasks must define every name the contract lists for their files
+    def test_config_names_complete_gate(self):
+        cfg_dir = self.dir / "src" / "shared" / "Config"
+        cfg_dir.mkdir(parents=True)
+        combat = make_file(
+            "src/shared/Config/Combat.luau", "cfg", "values",
+            body='local Combat = {\n\tSTARTING_WEAPONS = {},\n}\nreturn Combat\n',
+        )
+        (cfg_dir / "Combat.luau").write_text(combat, encoding="utf-8")
+        contract = (
+            "## Config names (exact)\n"
+            "- Shared file: ARENA_NAME\n"
+            "- Combat file: STARTING_WEAPONS, WEAPON_MIN_PARTS\n"
+            "- Match file: LOBBY_NAME\n"
+        )
+        cfg_task = {"id": "cfg", "outputs": ["src/shared/Config/Combat.luau"]}
+        match_task = {"id": "cfg-large", "outputs": ["src/shared/Config/Match.luau"]}
+        other_task = {"id": "feat", "outputs": ["src/server/Feat.luau"]}
+
+        errs = self.mod.check_config_names_complete(contract, cfg_task, root=self.dir)
+        self.assertEqual(len(errs), 1)
+        self.assertIn("Combat.luau", errs[0])
+        self.assertIn("WEAPON_MIN_PARTS", errs[0])
+        self.assertNotIn("ARENA_NAME", errs[0])
+        self.assertNotIn("LOBBY_NAME", errs[0])
+
+        # The check reaches the task report, not only the helper
+        tc = self.mod.run_template_checks(
+            {"src/shared/Config/Combat.luau": combat}, [cfg_task, match_task, other_task], {},
+            expected_owner="cfg", root=self.dir, contract_text=contract,
+        )
+        self.assertTrue(tc["config_check"].startswith("ERROR"))
+        self.assertTrue(any("WEAPON_MIN_PARTS" in e for e in tc["errors"]))
+
+        # Each task is required only for the files it writes
+        match_errs = self.mod.check_config_names_complete(contract, match_task, root=self.dir)
+        self.assertEqual(len(match_errs), 1)
+        self.assertIn("Match.luau", match_errs[0])
+        self.assertIn("LOBBY_NAME", match_errs[0])
+        self.assertEqual(self.mod.check_config_names_complete(contract, other_task, root=self.dir), [])
+
+        # A name defined in another Config file still counts (the folder is merged)
+        (cfg_dir / "Combat.luau").write_text(
+            make_file("src/shared/Config/Combat.luau", "cfg", "values",
+                      body='local Combat = {\n\tSTARTING_WEAPONS = {},\n\tWEAPON_MIN_PARTS = 5,\n}\nreturn Combat\n'),
+            encoding="utf-8",
+        )
+        (cfg_dir / "Match.luau").write_text(
+            make_file("src/shared/Config/Match.luau", "cfg-large", "values",
+                      body='local Match = {\n\tLOBBY_NAME = "Lobby",\n}\nreturn Match\n'),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.mod.check_config_names_complete(contract, cfg_task, root=self.dir), [])
+        self.assertEqual(self.mod.check_config_names_complete(contract, match_task, root=self.dir), [])
+
     # Section 6.3: Literal warning
     def test_literal_warning_pass_and_warn(self):
         core_ok = make_file(

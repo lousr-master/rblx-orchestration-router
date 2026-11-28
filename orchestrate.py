@@ -1454,6 +1454,51 @@ def parse_contract_config_names(contract_text):
     return names
 
 
+CONFIG_GROUP_RE = re.compile(r"^-\s*([A-Za-z]+)\s+file\s*:", re.I)
+
+
+def parse_contract_config_groups(contract_text):
+    """Map each '<Name> file' line under '## Config names' to the names it lists."""
+    groups = {}
+    in_section = False
+    for ln in (contract_text or "").splitlines():
+        s = ln.strip()
+        if not in_section:
+            if CONFIG_NAMES_HEADING_RE.match(s):
+                in_section = True
+            continue
+        if ANY_HEADING_RE.match(s):
+            break
+        m = CONFIG_GROUP_RE.match(s)
+        if not m:
+            continue
+        rhs = s.split(":", 1)[1]
+        groups.setdefault(f"{m.group(1)}.luau", []).extend(
+            re.findall(r"\b([A-Z][A-Z0-9_]*)\b", rhs)
+        )
+    return groups
+
+
+def check_config_names_complete(contract_text, task, root=ROOT):
+    """Every contract-listed name for a Config file this task writes must be defined."""
+    if not contract_text or not task or not task_owns_config(task):
+        return []
+    groups = parse_contract_config_groups(contract_text)
+    fields, _load_errs, _exists = load_config_fields(root)
+    errors = []
+    for o in task.get("outputs", []):
+        rel = clean_path(o) or ""
+        if not rel.startswith("src/shared/Config/"):
+            continue
+        for name in groups.get(Path(rel).name, []):
+            if name not in fields:
+                errors.append(
+                    f"config check: {rel}: Config.{name} is listed under 'Config names' "
+                    "in the contract but not defined"
+                )
+    return errors
+
+
 def check_contract_modules_phased(tasks, phases, root=ROOT):
     """Check Modules table in base contract and every existing phase slice."""
     base_p = base_contract_path(root)
@@ -1792,6 +1837,11 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     cfg_status, cfg_errs, cfg_missing, cfg_defined = analyze_config_references(
         files_dict, {}, tasks, state, state_lock=state_lock, root=root, contract_text=contract_text
     )
+    owner_task = next((t for t in tasks or () if t.get("id") == expected_owner), None)
+    name_errs = check_config_names_complete(contract_text, owner_task, root=root)
+    if name_errs:
+        cfg_errs = cfg_errs + name_errs
+        cfg_status = f"ERROR ({len(cfg_errs)})"
     slash_errs = check_child_name_slashes(files_dict)
     loader_warns = check_loader_init(files_dict)
     lit_warnings = check_literal_warnings(files_dict)
@@ -2056,7 +2106,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
             result["files_changed"] = True
         tc = run_template_checks(
             disk_files, tasks, state or {}, state_lock=state_lock,
-            expected_owner=task["id"], log_label=task["id"],
+            expected_owner=task["id"], log_label=task["id"], contract_text=contract,
         )
         if task.get("studio_exec"):
             exec_script = clean_path(task["studio_exec"].get("script", ""))
