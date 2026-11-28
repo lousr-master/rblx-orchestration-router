@@ -803,6 +803,49 @@ class TemplateChecksTests(unittest.TestCase):
         self.assertIn("svc", errs_map)
         self.assertEqual(len(errs_map["svc"]), 5)
 
+    # Item A1: blame is reporting only, needs an explicit file/entry shape and exactly one owner
+    def test_attribute_failure_item_a1(self):
+        tasks = [
+            {"id": "world-build-v2", "outputs": ["studio/build/WorldBuild.luau",
+                                                   "src/server/tests/WorldTest.server.luau"]},
+            {"id": "catalog-weapons", "outputs": ["src/shared/Catalog/Weapons/init.luau",
+                                                    "src/shared/Catalog/Weapons/Whirl.luau",
+                                                    "src/shared/Catalog/Weapons/Sword.luau"]},
+            {"id": "weapon-combat", "outputs": ["src/server/CombatService.server.luau"],
+             "playtest": {"tests": ["whirl-hits-right-before-left"]}},
+        ]
+        fail_line = (
+            "12:00:01.000  PIPELINE_FAIL: world-weapon-models-valid: bounding box 12.000000 "
+            "exceeds WEAPON_MAX_LENGTH 8.000000 on Whirl  -  Server - WorldTest:426"
+        )
+        self.assertEqual(self.mod.attribute_failure(fail_line, tasks, "world-build-v2"),
+                         ("catalog-weapons", "on Whirl"))
+
+        # Free text without the marker shape is never matched, even when it names the entry.
+        self.assertIsNone(self.mod.attribute_failure(
+            "the Whirl model looks too long", tasks, "world-build-v2"))
+        # A task is never blamed for its own files.
+        self.assertIsNone(self.mod.attribute_failure(
+            "check: src/server/tests/WorldTest.server.luau:1: bad", tasks, "world-build-v2"))
+        # Two different owners is ambiguous, so nothing is blamed.
+        self.assertIsNone(self.mod.attribute_failure(
+            "PIPELINE_FAIL: x: broke on Whirl and src/server/CombatService.server.luau",
+            tasks, "world-build-v2"))
+        # An explicit path owned by another task resolves through the path table.
+        self.assertEqual(
+            self.mod.attribute_failure(
+                "config check: src/shared/Catalog/Weapons/Sword.luau:2: missing",
+                tasks, "world-build-v2"),
+            ("catalog-weapons", "src/shared/Catalog/Weapons/Sword.luau"))
+        # A declared playtest name is not an entry id.
+        tasks_with_score = tasks + [
+            {"id": "catalog-score", "outputs": ["src/shared/Catalog/Score.luau"]},
+            {"id": "score-hud", "outputs": ["src/client/ScoreHud.client.luau"],
+             "playtest": {"tests": ["score"]}},
+        ]
+        self.assertIsNone(self.mod.attribute_failure(
+            "PIPELINE_FAIL: score: dropped on score crash", tasks_with_score, "score-hud"))
+
     # Item 17.2: Cross-task playtest error in src/client/ sets owner needs_review & feeds next run
     def test_cross_task_playtest_error_client_script_item17_2(self):
         (self.dir / "fake_pt.py").write_text(

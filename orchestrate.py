@@ -677,6 +677,64 @@ def _resolve_script_owner(studio_path, by_subpath, by_stem, default_owner):
     return default_owner
 
 
+PATH_MENTION_RE = re.compile(r"\b((?:src|studio)/[A-Za-z0-9_./-]+\.luau)\b")
+ON_ENTRY_RE = re.compile(r"\bon\s+([A-Za-z][A-Za-z0-9_]*)\b")
+
+
+def declared_playtest_names(tasks):
+    """Every test name any task declares under 'playtest'."""
+    names = set()
+    for t in tasks or ():
+        for n in (t.get("playtest") or {}).get("tests") or ():
+            if n:
+                names.add(str(n).lower())
+    return names
+
+
+def attribute_failure(text, tasks, current_task_id):
+    """Return (owner_id, evidence) when a failure names exactly one other task's file, else None.
+
+    Reporting only: this never changes what runs. Two explicit shapes are accepted, never free
+    text: a src/ or studio/ path, and the 'on <Entry>' tail of a PIPELINE_FAIL line. Anything
+    ambiguous (no owner, the current task's own file, or more than one owner) returns None, so an
+    ordinary error is never blamed on another task.
+    """
+    if not text or not tasks:
+        return None
+    by_path = {}
+    for t in tasks:
+        for o in t.get("outputs", []):
+            rel = clean_path(o)
+            if rel:
+                by_path[rel.lower()] = t["id"]
+    by_subpath, by_stem = _build_script_owner_index(tasks)
+    test_names = declared_playtest_names(tasks)
+    found = {}
+    for m in PATH_MENTION_RE.finditer(text):
+        rel = clean_path(m.group(1))
+        if not rel:
+            continue
+        owner = by_path.get(rel.lower()) or _resolve_script_owner(rel, by_subpath, by_stem, None)
+        if owner and owner != current_task_id:
+            found.setdefault(owner, m.group(1))
+    for line in text.splitlines():
+        if "PIPELINE_FAIL" not in line:
+            continue
+        for om in ON_ENTRY_RE.finditer(line):
+            stem = om.group(1).lower()
+            if stem in test_names:
+                continue
+            owners = set(by_stem.get(stem) or ())
+            if len(owners) == 1:
+                owner = next(iter(owners))
+                if owner != current_task_id:
+                    found.setdefault(owner, f"on {om.group(1)}")
+    if len(found) != 1:
+        return None
+    owner, evidence = next(iter(found.items()))
+    return owner, evidence
+
+
 def scan_playtest_log(console, tasks, current_task_id):
     """Scan Studio playtest Output text (17.1). Return (errors_by_owner, warnings)."""
     by_subpath, by_stem = _build_script_owner_index(tasks)
@@ -771,6 +829,14 @@ def playtest_step(task, cfg, raw_dir, attempt, result, tasks=(), state=None, sta
         return "stop"
 
     errors_by_owner, log_warns = scan_playtest_log(console, tasks, task["id"])
+    if status != "pass":
+        blame = attribute_failure(console, tasks, task["id"])
+        if blame:
+            result["blame"] = {"owner": blame[0], "evidence": blame[1], "stage": "playtest"}
+            result["notes"].append(
+                f"blame: {blame[0]} ({blame[1]}); reporting only, nothing is re-queued"
+            )
+            log(f"[{task['id']}] blame: {blame[0]} ({blame[1]})")
     result["playtest_log_warnings"] = log_warns
     for w in log_warns:
         log(f"[{task['id']}] playtest log WARNING: {w}")
@@ -2564,6 +2630,13 @@ def run_one(task, by_id, router, cfg, spec, contract, run_dir, stats=None, progr
         r = {"id": task["id"], "target": target_of(task, cfg), "served_by": [], "attempts": 0,
              "status": "failed", "files": [], "summary": "",
              "errors": [f"{type(e).__name__}: {e}", traceback.format_exc(limit=3)], "notes": []}
+    if r.get("status") != "ok" and not r.get("blame"):
+        blame = attribute_failure("\n".join(r.get("errors") or ()), tasks, task["id"])
+        if blame:
+            r["blame"] = {"owner": blame[0], "evidence": blame[1], "stage": "checks"}
+            r.setdefault("notes", []).append(
+                f"blame: {blame[0]} ({blame[1]}); reporting only, nothing is re-queued"
+            )
     via = r["served_by"][-1].split(" ")[0] if r["served_by"] else "-"
     prog_s = ""
     if progress:
@@ -2792,6 +2865,10 @@ def write_report(results, run_dir, skipped, router,
         )
     untested = find_tasks_without_test(tasks, root=ROOT)
     lines.append(f"Tasks without a test: {', '.join(untested) if untested else 'none'}")
+    blamed = [r for r in results if r.get("blame")]
+    if blamed:
+        lines.append("Blame found (reporting only, nothing re-queued): " + "; ".join(
+            f"{r['id']} -> {r['blame']['owner']} ({r['blame']['evidence']})" for r in blamed))
     gaps = [r["foundation_gap"] for r in results if r.get("foundation_gap")]
     if gaps:
         lines.append("Foundation gaps: " + " | ".join(gaps))
@@ -2837,6 +2914,9 @@ def write_report(results, run_dir, skipped, router,
             lines.append(f"- playtest log scan: {r.get('playtest_log_scan', 'not run')}")
             for pw in pt_warns:
                 lines.append(f"- note: playtest log WARNING: {pw}")
+        if r.get("blame"):
+            lines.append(f"- blame: {r['blame']['owner']} ({r['blame']['evidence']}, "
+                         f"{r['blame'].get('stage', 'checks')}); reporting only, nothing re-queued")
         lines.extend(["- summary:", "", "  " + r["summary"].replace("\n", "\n  ")])
         for n in r["notes"]:
             lines.append(f"- note: {n}")
