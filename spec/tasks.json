@@ -19,7 +19,7 @@
       "id": "config",
       "title": "Config folder (values)",
       "model": "coder-light",
-      "description": "Write the four Config files listed in CONTRACT.md. Shared.luau: all shared names (instances, tags, attributes, state strings, the Kills stat name, the EnemyId attribute name, the HUD and label names). Define exactly every name listed under 'Config names (exact)' in CONTRACT.md (Shared, Wave and Combat files as listed there), with exactly those spellings, and no other task may need a name that is missing. Wave.luau: FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS with the defaults from SPEC.md. Combat.luau: STARTING_WEAPONS (a list of weapon entry ids, default Sword and Whirl), HIT_FLASH_COLOR white, KILL_FLASH_COLOR orange-red, HIT_FLASH_SECONDS 0.12, KILL_FLASH_SECONDS 0.25, HITMARKER_SIZE 24 (pixels), HITMARKER_SECONDS 0.15, HITMARKER_COLOR white. Wave.luau also holds the HUD texts (the label formats and one text for each state: Get ready, Fight!, Next wave soon, You win!, You lost). init.luau: merge every other ModuleScript in its own folder automatically (loop over script:GetChildren(); never list the files by name; a new Config file needs no edit here); header KIND core; if two files define the same name, print an error that names both files. Every field has a comment: meaning, unit, normal range. Mark each field with -- EDIT:.",
+      "description": "Write the four Config files listed in CONTRACT.md. Shared.luau: all shared names (instances, tags, attributes, state strings, the Kills stat name, the EnemyId attribute name, the HUD and label names). Define exactly every name listed under 'Config names (exact)' in CONTRACT.md (Shared, Wave and Combat files as listed there), with exactly those spellings, and no other task may need a name that is missing. Wave.luau: FIRST_WAVE_DELAY, INTERMISSION_SECONDS, RESTART_SECONDS with the defaults from SPEC.md. Combat.luau: STARTING_WEAPONS (a list of weapon entry ids, default Sword and Whirl), HIT_FLASH_COLOR white, KILL_FLASH_COLOR orange-red, HIT_FLASH_SECONDS 0.12, KILL_FLASH_SECONDS 0.25, HITMARKER_SIZE 24 (pixels), HITMARKER_SECONDS 0.15, HITMARKER_COLOR white, WEAPON_MIN_PARTS 5, WEAPON_MAX_PARTS 14, WEAPON_MAX_LENGTH 8 (studs, the longest side of the whole model), SWING_REHIT_SECONDS 0.3, SWING_HIT_PADDING 0.5 (studs; each hit box grows by it on every side), WEAPON_TRAIL_NAME 'SwingTrail', ATTR_WEAPON_HIT 'WeaponHit', PROJECTILE_FOLDER_NAME 'Projectiles', TAG_PROJECTILE 'Projectile', WEAPON_FX_FOLDER_NAME 'WeaponFx', SLAM_RING_SECONDS 0.4, SLAM_RING_COLOR (a soft orange). Do not add HITBOX_FX names: there is no hitbox ghost. Wave.luau also holds the HUD texts (the label formats and one text for each state: Get ready, Fight!, Next wave soon, You win!, You lost). init.luau: merge every other ModuleScript in its own folder automatically (loop over script:GetChildren(); never list the files by name; a new Config file needs no edit here); header KIND core; if two files define the same name, print an error that names both files. Every field has a comment: meaning, unit, normal range. Mark each field with -- EDIT:.",
       "outputs": [
         "src/shared/Config/init.luau",
         "src/shared/Config/Shared.luau",
@@ -46,14 +46,15 @@
       "id": "catalog-weapons",
       "title": "Weapons catalog",
       "model": "coder-light",
-      "description": "Write the loader (init.luau) and two weapon entries. The loader reads every other ModuleScript in its own folder automatically (script:GetChildren()); never list entries by name, so adding an entry means adding one file. The loader's header KIND is core. Loader: get(id), all(), validation of every entry (required fields, damage, range and cooldown above 0, toolName is a string); a bad entry prints one message with file and field and is skipped. Sword: toolName Sword, variant FrontArc, defaults from SPEC.md. Whirl: toolName Whirl, variant Spin, damage 20, range 10, cooldown 1. Entries are data only. Mark editable values with -- EDIT:.",
+      "description": "Write the loader (init.luau) and two weapon entries in src/shared/Catalog/Weapons/. The loader reads every other ModuleScript in its own folder automatically (script:GetChildren()); never list entries by name. Header KIND core. Loader: get(id), all(), validation of every entry (required fields; damage, range and cooldown above 0; toolName is a string; look and swing as in CONTRACT; calls SwingPose.validate; a bad entry prints one message with file and field and is skipped). Sword: toolName Sword, variant Sweep, damage 25, cooldown 0.5, swing duration 0.4. A quick slash from the right side across the front to the left side. At least 5 parts (the blade is the hit part, plus guard, grip, pommel and one detail), steel and leather colors, a trail on the blade edges. The sword path must cross the point 1 stud inside SwingPose.reach straight ahead. Whirl: toolName Whirl, variant Sweep, damage 20, cooldown 1, swing duration 0.7. One blade as the only hit part, pointing forward at pose 0, and a counterweight part that is not a hit part on the other side. The pose stays at the root center; the rotation about Y goes 0, -90, -180, -270, -360 at t 0, 0.25, 0.5, 0.75, 1 (ONE clockwise turn), so the right side is hit first. At least 5 parts, a trail. Entries are data only. Mark editable values with -- EDIT:.",
       "outputs": [
         "src/shared/Catalog/Weapons/init.luau",
         "src/shared/Catalog/Weapons/Sword.luau",
         "src/shared/Catalog/Weapons/Whirl.luau"
       ],
       "depends_on": [
-        "config"
+        "config",
+        "swing-core"
       ]
     },
     {
@@ -73,17 +74,40 @@
       ]
     },
     {
+      "id": "swing-core",
+      "title": "Swing pose, weapon rig and their test",
+      "model": "coder-strong",
+      "description": "Write src/shared/SwingPose.luau, src/shared/WeaponRig.luau and src/server/tests/SwingCoreTest.server.luau as CONTRACT describes (sections: direction conventions, SwingPose, WeaponRig). WeaponRig changes joints and a weld; it must restore everything in finish() and on every cleanup event, and it must not use the Players service. Header KIND core. Tests: swing-pose-interpolates (a made-up entry with 3 keyframes: the pose at t 0, 0.5 and 1 is correct), swing-validate-rejects-bad-entry (keyframes not rising, a 150 degree step, duration above cooldown), swing-reach-matches-hit-parts (reach of a made-up entry with one hit part of known size is correct within 0.5 stud), rig-restores-grip (use the test player's character and a dummy Tool with a Handle: begin, setT 0.5, finish; RightGrip is enabled again, the weld is gone, the Trail is off). Destroy everything the test makes. Follow the marker rules in CONTRACT.",
+      "outputs": [
+        "src/shared/SwingPose.luau",
+        "src/shared/WeaponRig.luau",
+        "src/server/tests/SwingCoreTest.server.luau"
+      ],
+      "depends_on": [
+        "config"
+      ],
+      "playtest": {
+        "tests": [
+          "swing-pose-interpolates",
+          "swing-validate-rejects-bad-entry",
+          "swing-reach-matches-hit-parts",
+          "rig-restores-grip"
+        ]
+      }
+    },
+    {
       "id": "variants-weapon",
       "title": "Variants registry and weapon hit styles",
       "model": "coder-strong",
-      "description": "Write init.luau (registry: Variants.get(id) returns the module whose file name equals id, or nil with a clear warning; it reads the children of its own folder), FrontArc.luau and Spin.luau. Both implement findTargets(character, entry, enemies) from CONTRACT.md: pure geometry, no changes to the world. FrontArc returns living enemies (Humanoid Health above 0) within entry.range of the character's HumanoidRootPart (root to root distance) with a flat dot product of LookVector and direction above 0. Spin does the same without the facing test. Use only entry fields, never fixed numbers. Header KIND: core for init, variant for the other two.",
+      "description": "Write src/shared/WeaponVariants/init.luau (registry: WeaponVariants.get(id) returns the module whose file name equals id, or nil with a clear warning; it reads the children of its own folder) and src/shared/WeaponVariants/Sweep.luau as CONTRACT section 'Weapon variants' describes, including the optional slam. Use SwingPose and WeaponRig; do not repeat their code. Header KIND core for init, variant for Sweep. src/shared/Variants/init.luau is now only the registry for the enemy variants Chase and Shoot: leave it as it is and do not add the weapon variants to it.",
       "outputs": [
-        "src/shared/Variants/init.luau",
-        "src/shared/Variants/FrontArc.luau",
-        "src/shared/Variants/Spin.luau"
+        "src/shared/WeaponVariants/init.luau",
+        "src/shared/WeaponVariants/Sweep.luau",
+        "src/shared/Variants/init.luau"
       ],
       "depends_on": [
         "config",
+        "swing-core",
         "catalog-weapons"
       ]
     },
@@ -133,7 +157,7 @@
       "id": "template-test",
       "title": "Catalog and variant test",
       "model": "coder-light",
-      "description": "Write src/server/tests/TemplateTest.server.luau. Tests: enemies-valid, weapons-valid, waves-valid (each catalog has at least one entry, and every entry's variant id exists in Variants, every wave group names a known enemy, every weapon toolName is a string), front-arc-targets (use FrontArc.findTargets with made-up dummy models: one in front inside range is found, one behind is not, one in front outside range is not), spin-targets (Spin finds the one behind). Dummies are plain Models with a Humanoid and a HumanoidRootPart, not in Workspace.Enemies; destroy them at the end. Follow the marker rules in CONTRACT.md. Write only the one required output file; never write the catalog or variant files. Known trap: Selene fails an if/elseif chain whose branches have the same body (if_same_then_else); combine such conditions with or.",
+      "description": "Write src/server/tests/TemplateTest.server.luau. Tests: enemies-valid, weapons-valid, waves-valid (each catalog has at least one entry, and every entry's variant id exists in Variants, every wave group names a known enemy, every weapon toolName is a string), sweep-validate-accepts-entries (every weapon entry of variant Sweep passes WeaponVariants.get('Sweep').validate), sweep-validate-rejects-no-hit-part (a copy of the Sword entry with no hit part fails the same validate). Dummies are plain Models with a Humanoid and a HumanoidRootPart, not in Workspace.Enemies; destroy them at the end. Follow the marker rules in CONTRACT.md. Write only the one required output file; never write the catalog or variant files. Known trap: Selene fails an if/elseif chain whose branches have the same body (if_same_then_else); combine such conditions with or.",
       "outputs": [
         "src/server/tests/TemplateTest.server.luau"
       ],
@@ -149,8 +173,8 @@
           "enemies-valid",
           "weapons-valid",
           "waves-valid",
-          "front-arc-targets",
-          "spin-targets"
+          "sweep-validate-accepts-entries",
+          "sweep-validate-rejects-no-hit-part"
         ]
       }
     },
@@ -158,7 +182,7 @@
       "id": "weapon-combat",
       "title": "Weapons, server-side hit checks, kill counter, and its test",
       "model": "coder-strong",
-      "description": "Write src/server/CombatService.server.luau and src/server/tests/CombatTest.server.luau. CombatService: create leaderstats Kills for every player (also players already in the game); on every CharacterAdded give every weapon in Config STARTING_WEAPONS (a list of weapon entry ids) by cloning the Tool named entry.toolName from ServerStorage.Weapons into the Backpack, removing old copies first; on Tool.Activated (server side; find the weapon entry of the tool by its name) check the per-player cooldown (entry.cooldown), that the character is alive, find the targets with the entry's variant findTargets over all living Enemy-tagged Models, TakeDamage(entry.damage) on each, and add 1 to Kills for each enemy that this hit brought to 0. Clean up when players leave. CombatTest tests: sword-given-on-spawn (every weapon in STARTING_WEAPONS is in the Backpack or character), sword-damages-enemy-in-range (equip the Sword tool with Humanoid:EquipTool), sword-ignores-enemy-out-of-range, kill-adds-score, with dummy enemies named TestDummy (Humanoid, HumanoidRootPart, Enemy tag) placed at distances taken from the Sword entry; destroy them at the end. Do not kill the player. CombatFeedback.client.luau is a LocalScript. It watches the Enemies folder (Config.ENEMIES_FOLDER_NAME): for each enemy Model that exists or is added, it connects to the Humanoid HealthChanged signal. Skip a model with no Humanoid. When health goes down, flash the model with a temporary Highlight (Config.HIT_FLASH_COLOR, Config.HIT_FLASH_SECONDS) and show the hitmarker. When health reaches 0, use Config.KILL_FLASH_COLOR and Config.KILL_FLASH_SECONDS. The hitmarker is a ScreenGui that the script creates in PlayerGui with ResetOnSpawn false: two crossed bars (Frames) in the middle of the screen, size Config.HITMARKER_SIZE, color Config.HITMARKER_COLOR, visible for Config.HITMARKER_SECONDS. Do not use RemoteEvents, asset IDs or polling loops. Do not change CombatService or damage. Phase 1 change (carry-over: every behavior above, the four old tests and the CombatFeedback client script stay): the damage of a hit is entry.damage x the player attribute ATTR_DAMAGE_MULT (1 if missing) x the player attribute ATTR_DAMAGE_BUFF (1 if missing); on every hit set the attribute ATTR_LAST_HIT_BY (the attacker's UserId) on the enemy Model; on spawn a player gets STARTING_WEAPONS and every weapon whose unlockLevel is at or below the player's Level attribute (a missing unlockLevel or a missing Level means 1). New tests: damage-multiplier-applies, last-hit-attribute-set, weapon-unlocks-by-level.",
+      "description": "Write src/server/CombatService.server.luau and src/server/tests/CombatTest.server.luau. CombatService: create leaderstats Kills for every player (also players already in the game); on every CharacterAdded give every weapon in Config STARTING_WEAPONS (a list of weapon entry ids) by cloning the Tool named entry.toolName from ServerStorage.Weapons into the Backpack, removing old copies first; on Tool.Activated (server side; find the weapon entry of the tool by its name) check the per-player cooldown (entry.cooldown), check that the character is alive, ignore the activation while that player's previous swing is still running, and then call WeaponVariants.get(entry.variant).activate(player, character, tool, onHit, 'Enemies'). onHit(enemy, baseDamage): damage = baseDamage x the player attribute ATTR_DAMAGE_MULT (1 if missing) x ATTR_DAMAGE_BUFF (1 if missing); set the attribute ATTR_LAST_HIT_BY on the enemy; Humanoid:TakeDamage; if this hit brought the health to 0, add 1 to Kills, once per enemy. CombatService no longer calls findTargets and no other file may call it. Clean up when players leave. CombatTest tests: sword-given-on-spawn (every weapon in STARTING_WEAPONS is in the Backpack or character), sword-damages-enemy-in-range (equip the Sword tool with Humanoid:EquipTool), sword-ignores-enemy-out-of-range, kill-adds-score, with dummy enemies named TestDummy (Humanoid with 100 health, an anchored HumanoidRootPart, Enemy tag); destroy them at the end. Do not kill the player. Let R = SwingPose.reach(entry) of the weapon. sword-damages-enemy-in-range: a dummy straight ahead at R - 1; equip the Sword (Humanoid:EquipTool), call tool:Activate(); within 2 seconds its health is 100 minus the Sword damage. sword-ignores-enemy-out-of-range: a dummy at R + 8 ahead; after the cooldown activate; health unchanged after 1.5 seconds. kill-adds-score: as before, with the in-range dummy at health equal to the Sword damage. whirl-hits-right-before-left: equip the Whirl; one dummy at R - 1 to the right (+X of the root) and one at R - 1 to the left, at the height of the root; activate; record the os.clock time of the first health drop of each; the right dummy is hit first. sweep-rehits-on-second-pass: call WeaponVariants.get('Sweep').activate directly with a made-up entry (a copy of the Whirl entry with two turns: rotation 0 to -720 in 9 keyframes, duration 1.4) and a test onHit that counts calls per dummy; a dummy at R - 1 to the right is hit exactly 2 times. Wait for the cooldown between tests. CombatFeedback.client.luau is a LocalScript. It watches the Enemies folder (Config.ENEMIES_FOLDER_NAME): for each enemy Model that exists or is added, it connects to the Humanoid HealthChanged signal. Skip a model with no Humanoid. When health goes down, flash the model with a temporary Highlight (Config.HIT_FLASH_COLOR, Config.HIT_FLASH_SECONDS) and show the hitmarker. When health reaches 0, use Config.KILL_FLASH_COLOR and Config.KILL_FLASH_SECONDS. The hitmarker is a ScreenGui that the script creates in PlayerGui with ResetOnSpawn false: two crossed bars (Frames) in the middle of the screen, size Config.HITMARKER_SIZE, color Config.HITMARKER_COLOR, visible for Config.HITMARKER_SECONDS. Do not use RemoteEvents, asset IDs or polling loops. Do not change CombatService or damage. Phase 1 change (carry-over: every behavior above, the four old tests and the CombatFeedback client script stay): on spawn a player gets STARTING_WEAPONS and every weapon whose unlockLevel is at or below the player's Level attribute (a missing unlockLevel or a missing Level means 1). New tests: damage-multiplier-applies, last-hit-attribute-set, weapon-unlocks-by-level; these three use the swing path now (put the dummy at R - 1 and let the swing hit it) instead of findTargets. Also add whirl-hits-right-before-left and sweep-rehits-on-second-pass.",
       "outputs": [
         "src/server/CombatService.server.luau",
         "src/server/tests/CombatTest.server.luau",
@@ -169,7 +193,8 @@
         "config-large",
         "catalog-weapons",
         "variants-weapon",
-        "world-build-v2"
+        "world-build-v2",
+        "swing-core"
       ],
       "playtest": {
         "tests": [
@@ -179,7 +204,9 @@
           "kill-adds-score",
           "damage-multiplier-applies",
           "last-hit-attribute-set",
-          "weapon-unlocks-by-level"
+          "weapon-unlocks-by-level",
+          "whirl-hits-right-before-left",
+          "sweep-rehits-on-second-pass"
         ]
       }
     },
@@ -187,7 +214,7 @@
       "id": "wave-hud",
       "title": "HUD client script",
       "model": "coder-light",
-      "description": "Write src/client/WaveHud.client.luau. Read Config from ReplicatedStorage.Shared. Wait up to 15 s for PlayerGui.WaveHud (built in Studio; names in Config). WaveLabel: 'Wave N / T' (N from the Wave attribute, '-' when 0). EnemiesLabel: 'Enemies: N'. StatusLabel by state: Waiting 'Get ready', InWave 'Fight!', Intermission 'Next wave soon', Won 'You win!', Lost 'You lost'. Read all texts and label formats from Config (TEXT_ and LABEL_FORMAT names in the Config Wave file); never write them as literal strings in this file. Update on GetAttributeChangedSignal and once at the start. Read only. Do not create GUI objects. Phase 1 change: the total number of waves comes from the Workspace attribute Config.ATTR_WAVE_TOTAL, not from the wave catalog. Do not require the wave catalog. When the attribute is 0 or missing, the wave label shows only 'Wave N'. Keep every other behavior.",
+      "description": "Write src/client/WaveHud.client.luau. Read Config from ReplicatedStorage.Shared. Wait up to 15 s for PlayerGui.WaveHud (built in Studio; names in Config). WaveLabel: 'Wave N / T' (N from the Wave attribute, '-' when 0). EnemiesLabel: 'Enemies: N'. StatusLabel by state: Waiting 'Get ready', InWave 'Fight!', Intermission 'Next wave soon', Won 'You win!', Lost 'You lost'. Read all texts and label formats from Config (TEXT_ and LABEL_FORMAT names in the Config Wave file); never write them as literal strings in this file. Update on GetAttributeChangedSignal and once at the start. Read only: do not create GUI objects; setting Enabled on the existing WaveHud ScreenGui and writing the three label Texts is allowed. Phase 1 change: the total number of waves comes from the Workspace attribute Config.ATTR_WAVE_TOTAL, not from the wave catalog. Do not require the wave catalog. When the attribute is 0 or missing, the wave label shows only 'Wave N'. Keep every other behavior. Phase 1 change: the lobby exists now, so hide the HUD while it is not wanted. Read Config.ATTR_MATCH_STATE and set Enabled on the WaveHud ScreenGui: false while the state is Config.MATCH_LOBBY or Config.MATCH_STARTING, true when it is Config.MATCH_ROUND or Config.MATCH_RESULTS. Do this once at the start and again on the ATTR_MATCH_STATE changed signal. Key it off the match state, not the wave state: the wave state is Waiting both in the lobby and between rounds, so hiding on it would also hide the You lost text during Results. The build leaves the ScreenGui Enabled true, so a client script that fails still shows a visible HUD instead of nothing. Do not create GUI objects.",
       "outputs": [
         "src/client/WaveHud.client.luau"
       ],
@@ -311,7 +338,7 @@
       "phase": 1,
       "title": "Build script for lobby and arenas, and its test",
       "model": "coder-light",
-      "description": "Rework of the build script. Carry-over (must stay): builds only what is missing; the force flag rebuilds all; one Tool for each weapon entry in ServerStorage.Weapons; the WaveHud ScreenGui with WaveLabel, EnemiesLabel and StatusLabel in StarterGui; print BUILD_OK as the last line. New: build the lobby (a Model named Config.LOBBY_NAME with a floor and a SpawnLocation named Config.LOBBY_SPAWN_NAME) and, in a Folder named Config.ARENAS_FOLDER_NAME, one Model for each arena entry as the contract slice describes (floor, four walls, a SpawnLocation named Config.PLAYER_SPAWN_NAME, a Folder named Config.ENEMY_SPAWNS_NAME with enemySpawnCount tagged parts). Size and colors come from the entry. If an old Model named Config.ARENA_NAME exists directly in Workspace, delete it. Studio's execute_luau refuses require, so the build script cannot read the catalog: hold the arena entries in a plain table copied exactly from the catalog files in the context (src/shared/Catalog/Arenas/*.luau: id, slot, sizeX, sizeZ, wallHeight, floorColor, wallColor, enemySpawnCount) and never mention ReplicatedStorage, ServerScriptService or StarterPlayer. Create only Models, Folders, Parts, SpawnLocations, Tools and GUI instances: never a Script, LocalScript or ModuleScript, and never a quoted class name for one of them. Place each arena at its entry slot: the arena whose entry has slot s is centered at x = s * Config.ARENA_SPACING, y = 0, z = 0; the lobby is centered at the origin. The test script checks the build and runs in a playtest, where require works: it requires ArenaCatalog, so a copied table that has drifted from the catalog fails the tests. The arena is the Model named by the Workspace attribute ArenaId inside the arenas folder. The tests compare the built world with the catalog: world-has-lobby (the lobby floor has the size LOBBY_SIZE_X by LOBBY_SIZE_Z), world-has-arenas (for every arena entry in ArenaCatalog.all(): a Model with the id as name is in the arenas folder, its floor size equals sizeX by sizeZ, and its center x equals slot * ARENA_SPACING), world-areas-do-not-overlap.",
+      "description": "Rework of the build script. Carry-over (must stay): builds only what is missing; the force flag rebuilds all; one Tool for each weapon entry in ServerStorage.Weapons; the WaveHud ScreenGui with WaveLabel, EnemiesLabel and StatusLabel in StarterGui; print BUILD_OK as the last line. New: build the lobby (a Model named Config.LOBBY_NAME with a floor and a SpawnLocation named Config.LOBBY_SPAWN_NAME) and, in a Folder named Config.ARENAS_FOLDER_NAME, one Model for each arena entry as the contract slice describes (floor, four walls, a SpawnLocation named Config.PLAYER_SPAWN_NAME, a Folder named Config.ENEMY_SPAWNS_NAME with enemySpawnCount tagged parts). Size and colors come from the entry. If an old Model named Config.ARENA_NAME exists directly in Workspace, delete it. Studio's execute_luau refuses require, so the build script cannot read the catalog: hold the arena entries in a plain table copied exactly from the catalog files in the context (src/shared/Catalog/Arenas/*.luau: id, slot, sizeX, sizeZ, wallHeight, floorColor, wallColor, enemySpawnCount) and never mention ReplicatedStorage, ServerScriptService or StarterPlayer. Create only Models, Folders, Parts, SpawnLocations, Tools and GUI instances: never a Script, LocalScript or ModuleScript, and never a quoted class name for one of them. Place each arena at its entry slot: the arena whose entry has slot s is centered at x = s * Config.ARENA_SPACING, y = 0, z = 0; the lobby is centered at the origin. The test script checks the build and runs in a playtest, where require works: it requires ArenaCatalog, so a copied table that has drifted from the catalog fails the tests. The arena is the Model named by the Workspace attribute ArenaId inside the arenas folder. The tests compare the built world with the catalog: world-has-lobby (the lobby floor has the size LOBBY_SIZE_X by LOBBY_SIZE_Z), world-has-arenas (for every arena entry in ArenaCatalog.all(): a Model with the id as name is in the arenas folder, its floor size equals sizeX by sizeZ, and its center x equals slot * ARENA_SPACING), world-areas-do-not-overlap. The HUD that the manual checks look at must be visible, not only present: the WaveHud ScreenGui has ResetOnSpawn false and Enabled true, and each of WaveLabel, EnemiesLabel and StatusLabel gets a concrete Size, a Position and a non-empty starting Text from Config (TEXT_WAITING), never the default zero Size. WaveLabel sits across the top centre, EnemiesLabel below it and StatusLabel below that, all with AnchorPoint (0.5, 0) and different Positions, so that no two labels overlap. A TextLabel whose Size is zero on both axes renders nothing, even after a client script sets its Text. So world-has-hud also checks that each of the three labels has a Size that is not zero on both axes and that no two of them hold the same Position. The grip tolerance in the test script is a local number constant named GRIP_MAX_OFFSET with the value 10: it is not a Config name, and this task reads no Config name that the contract does not define. Where the test checks that a welded part belongs to the tool, compute that condition once as a local boolean (either order of Part0 and Part1) and reuse that local in every branch, so that no two if branches contain the same block. Build each Tool from the weapon entry look: part 1 is the Handle; every other part is welded to the Handle, CanCollide false, Massless true, Anchored false. Set the attribute WeaponHit (literal; the same as Config.ATTR_WEAPON_HIT) to true on every hit part. Set the Tool grip from look.grip. If look.trail exists, add two Attachments (positions from baseOffset and tipOffset) and a Trail named SwingTrail between them on the Handle, Enabled false, with the trail color. A Tool that already exists is left untouched unless FORCE_REBUILD is true. Studio's execute_luau still refuses require, so hold the weapon data in a plain table copied exactly from the weapon entries (id, toolName, look.parts, look.grip, look.trail) and let the test catch drift. The build script must never create a Tool with no welding, and no part may collide. Add the test world-weapon-models-valid to WorldTest: for every weapon entry in WeaponCatalog.all(), the Tool named entry.toolName has a Handle and between Config.WEAPON_MIN_PARTS and Config.WEAPON_MAX_PARTS parts, every part is welded, CanCollide is false on all parts, the bounding box is not longer than Config.WEAPON_MAX_LENGTH, and every Sweep tool has a SwingTrail with two Attachments and at least one part with the WeaponHit attribute.",
       "outputs": [
         "studio/build/WorldBuild.luau",
         "src/server/tests/WorldTest.server.luau"
@@ -331,7 +358,8 @@
           "world-areas-do-not-overlap",
           "world-has-spawns",
           "world-has-weapon-tools",
-          "world-has-hud"
+          "world-has-hud",
+          "world-weapon-models-valid"
         ]
       }
     },

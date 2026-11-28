@@ -93,8 +93,9 @@ Rules: studio_exec.script must be one of the task's outputs. Every name in playt
 - Tool.Activated: in this project a server test that calls the tool's Activate passed in Studio. Client-only effects (swing tweens) must not change damage or game state.
 - Touched events fire many times. Use a used flag.
 - Build scripts: destroy old copies by exact name first, set Parent last.
-- GUI objects need an explicit non-zero size, text color and contrast.
+- GUI objects need an explicit non-zero size, text color and contrast. A size rule in prose is not enough: the code that builds the GUI dropped the size twice, so a test must assert that every visible element has a non-zero area and that siblings do not share a position.
 - Tool handles and weapon parts: CanCollide = false, welded, Grip set. Add geometry tests with limits in Config.
+- Weapons and attacks that hurt use contact (overlap), not a distance check, except melee enemies without weapons. A slam is an area made on contact with an anchored, collidable part. A weapon variant must not need a Player (enemies will carry weapons later).
 - Do not use wait(), spawn(), delay() or deprecated physics objects. Use task.wait and friends.
 - Every wait in a test has a time limit.
 

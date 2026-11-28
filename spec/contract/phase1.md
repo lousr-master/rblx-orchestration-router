@@ -73,7 +73,7 @@ Lobby: a Model named Config.LOBBY_NAME in Workspace, centered at (0, 0, 0), with
 - RemotesTest: remotes-exist, remote-ignores-bad-payload
 - PlayerDataTest: player-data-defaults, player-data-fake-store-roundtrip
 - MatchTest: match-reaches-round, modes-valid, arenas-valid, match-uses-default-ids
-- WorldTest (reworked): world-has-lobby, world-has-arenas, world-areas-do-not-overlap, world-has-spawns, world-has-weapon-tools, world-has-hud
-- CombatTest (changed): the four old tests, plus damage-multiplier-applies, last-hit-attribute-set, weapon-unlocks-by-level
+- WorldTest (reworked): world-has-lobby, world-has-arenas, world-areas-do-not-overlap, world-has-spawns, world-has-weapon-tools, world-has-hud, world-weapon-models-valid
+- CombatTest (changed): the four old tests plus whirl-hits-right-before-left and sweep-rehits-on-second-pass, plus damage-multiplier-applies, last-hit-attribute-set, weapon-unlocks-by-level
 - CoreTest (reworked): wave-starts, enemy-count-matches, kill-updates-count, enemy-chases-player
 - LobbyUi, WaveHud: no test script. Manual check.
