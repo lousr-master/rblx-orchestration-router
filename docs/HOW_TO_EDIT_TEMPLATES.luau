@@ -11,7 +11,7 @@ under src/ has a gameplay number written into its logic.
 WHERE THINGS LIVE
   ReplicatedStorage.Shared.Config           values, one file per system
   ReplicatedStorage.Shared.Catalog          content, one file per entry
-  ReplicatedStorage.Shared.Variants         enemy behaviour modules
+  ReplicatedStorage.Shared.EnemyVariants    enemy behaviour modules
   ReplicatedStorage.Shared.WeaponVariants   weapon attack modules (Sweep today)
   ServerStorage.Weapons                     the Tools, built from the entries
   StarterGui.WaveHud                        the HUD, built by the build script
@@ -26,8 +26,8 @@ WHERE THINGS LIVE
    - Config/Combat.luau    STARTING_WEAPONS, hit flash and hitmarker values, the
                            weapon limits (WEAPON_MIN_PARTS, WEAPON_MAX_PARTS,
                            WEAPON_MAX_LENGTH) and the swing values
-                           (SWING_HIT_PADDING, SWING_REHIT_SECONDS,
-                           WEAPON_TRAIL_NAME, ATTR_WEAPON_HIT)
+                           (SWING_REHIT_SECONDS, WEAPON_TRAIL_NAME,
+                           ATTR_WEAPON_HIT, SLAM_GROUND_TOLERANCE)
    - Config/Match.luau     lobby, countdown, results and arena spacing
    - Config/Remotes.luau   remote names and the minimum interval between calls
    - Config/Progress.luau  saved data names and save settings
@@ -77,11 +77,14 @@ WHERE THINGS LIVE
    The variants are in src/shared/WeaponVariants: Sweep does the swing, the
    optional slam and the re-hit timing. A new attack style is one new module
    there with the same activate and validate functions.
+   params holds the numbers of the variant. A Hammer adds params.slam with a
+   radius, a damage and a color, and the slam happens only when the head touches
+   the ground: a weapon that never touches the ground never slams.
 
 4. ENEMIES (entry fields in src/shared/Catalog/Enemies, own model optional)
    An enemy is built in code from its entry. To use your own model, put a Model
    in ServerStorage, inside the folder named Config.ENEMY_MODELS_FOLDER_NAME,
-   and name the Model after the enemy id (for example Chaser). Every enemy that
+   and name the Model after the enemy id (for example Slasher). Every enemy that
    uses that id then uses your model; leave the folder out and the default look
    from the entry is used.
    The Model needs a Humanoid and a PrimaryPart, and its other parts must be
@@ -89,6 +92,10 @@ WHERE THINGS LIVE
    false. Keep CanCollide false on the parts that do not need to be walked on.
    Health, speed and reach still come from the entry, so a model changes the
    look and not the fight.
+   An armed enemy carries a weapon table in its entry: the same fields as a
+   weapon entry, without id, toolName, unlockLevel and cooldown. It hurts a
+   player only when that weapon touches the player, and it holds the weapon at
+   IdleWeld until it swings.
 
 5. THE HUD (StarterGui.WaveHud)
    The build script creates a ScreenGui named Config.WAVE_HUD_NAME with
