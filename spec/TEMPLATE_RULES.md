@@ -24,7 +24,9 @@ TEMPLATE RULES (every task follows these)
 
 12\. Lint warnings fail the checks. When a UDim2 value only sets scale or only sets offset, write it with UDim2.fromScale or UDim2.fromOffset instead of UDim2.new.
 
-13\. Never give a Config name a literal fallback. `Config.NAME or {}` and `Config.NAME or otherValue` are fine; `Config.NAME or 5`, `or "text"`, `or true` and `or nil` fail the checks. Put the value in Config and read it directly, so a person changing the game edits Config only.
+13\. Never give a Config name a literal fallback. `Config.NAME or {}` and `Config.NAME or otherValue` are fine; `Config.NAME or 5`, `or "text"`, `or true`, `or nil` fail. Read Config directly, so a person edits Config only.
 
-14\. The task that writes a catalog declares that catalog's test under its own playtest.tests, and the test measures the entries: their count, their references and the bounds they produce. A test that only checks the fields exist cannot fail the task that owns bad data.
+14\. The task that writes a catalog declares that catalog's test under its own playtest.tests, and the test measures the entries: count, references and the bounds they produce. A field-presence test cannot fail the task that owns bad data.
+
+15\. A catalog whose entries have a physical size gets one row in the CONTRACT.md Limits table: the catalog, the measure (extent or extent:x|y|z|max) and the limit as Config.NAME. The checks measure every entry and fail the task that writes one over its limit; a part rotated off the axis is reported, not guessed.
 

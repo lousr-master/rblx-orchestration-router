@@ -34,6 +34,7 @@ As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 - 2026-11-19: API Supervisor, `--review`, `--fix-review`, `ModelStats`, `probe_nim.py`, `mcp_client.set_test_mode()` 2-tuple fix.
 - 2026-11-20: cmd QoL (15s heartbeat, compact error/`studio` summary, `SKIPPED`/`Summary:`), slim `CONTRACT.md` + `Config`-driven Wave Survival run.
 - 2026-11-21: Gemini-first `coder-strong` (`escalate_on_check_fail: false`), `--direct` fake MCP tests, `SYSTEM_RULES` geometry-check rule, `pacific_midnight` reset, `fail-smoke` Studio test, repo cleanup.
+- 2026-11-28: `world-build-v2` could not pass and no edit of its own files could fix it: Whirl's blade (8 studs at z 0) plus its counterweight (4 studs at z -6) measures 12 against `WEAPON_MAX_LENGTH = 8`, and `WorldBuild.luau` copies catalog data verbatim. Fixed the pipeline instead of the builder. A failure now names the task that owns the file or entry it mentions (`attribute_failure`), and the run re-runs that owner once before retrying the failed task (`requeue_owner`, no chains, no loops, `dependents not re-verified` in the report). `Config.NAME or <literal>` is a check failure naming the field, while `or {}` and `or otherValue` stay legal; the whole tree had exactly one hit, `src/shared/EnemyFactory.luau:128`. A task that writes catalog entries must declare a test it owns (`require_data_tests`, on here, warning in a template), so bad data fails its own task; the five catalog tasks now declare `enemies-valid`, `weapons-valid`, `waves-valid`, `modes-valid` and `arenas-valid`. An opt-in `## Limits` row in the contract measures `look.parts` in Python, exactly for parts on 90-degree rotations and reported otherwise.
 
 ## Decisions made
 - Strict $0; one account per provider; no multi-account quota tricks; keys only in `.env` (git-ignored).
@@ -42,6 +43,8 @@ As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 - Direct MCP (`--direct`) replaces LM Studio for `studio_exec` and `studio_playtest`; `studio_run.py` / local model optional.
 - `coder-strong` ranks Gemini strong models first with `escalate_on_check_fail: false`; `coder-light` keeps `escalate_on_check_fail: true`.
 - `CONTRACT.md` holds cross-file boundaries only; tunable values/templates live in `Config.luau`.
+- A Config name is a reference to Config, never a literal fallback: the generic template default is `Config.NAME or 40`, and this project forbids it (rule 13). That divergence is deliberate, and `EnemyFactory.luau:128` is the one place still relying on the template form.
+- `spec/contract/base.md` has no `## Limits` table yet. The extent check is implemented and inert until one row exists (rule 15); adding `| Weapons | extent:z | Config.WEAPON_MAX_LENGTH |` turns it on and would fail `catalog-weapons` for Whirl until the data is repaired.
 
 ## Known weak spots
 - NVIDIA NIM free accounts may have credit limits (`HTTP 402`), occasional timeouts/HTTP errors, and lagged Gemini on spatial/config tasks.
