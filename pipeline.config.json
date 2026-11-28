@@ -4,6 +4,7 @@
   "max_attempts": 3,
   "context_warn_chars": 60000,
   "pack_warn_tokens": 300000,
+  "require_data_tests": true,
   "phases": {
     "max_wait_minutes": 30
   },

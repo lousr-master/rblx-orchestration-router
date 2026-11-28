@@ -945,6 +945,36 @@ class TemplateChecksTests(unittest.TestCase):
         hits = self.mod.scan_config_or_literals(self.dir)
         self.assertTrue(any(h.startswith("config check: src/shared/Bad.luau:1: Config.") for h in hits), hits)
 
+    # Item B2: a task that writes catalog entries must declare a test it owns
+    def test_require_data_tests_item_b2(self):
+        tasks = [
+            {"id": "cat", "title": "cat", "description": "d", "depends_on": [],
+             "outputs": ["src/shared/Catalog/Weapons/init.luau",
+                         "src/shared/Catalog/Weapons/Sword.luau"]},
+            {"id": "done", "title": "d", "description": "d", "depends_on": [],
+             "outputs": ["src/shared/Catalog/Waves/Wave1.luau"],
+             "playtest": {"tests": ["waves-valid"]}},
+        ]
+        self.assertEqual(self.mod.data_test_gaps(tasks),
+                         [("cat", "src/shared/Catalog/Weapons")])
+        self.write_cfg_tasks(tasks)
+        # Template default: a warning, and the run continues.
+        r = self.run_orch("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("WARNING: cat writes src/shared/Catalog/Weapons", r.stdout + r.stderr)
+        self.assertNotIn("done writes", r.stdout + r.stderr)
+        # This project: blocking, and the message names the task and the folder.
+        cfg_path = self.dir / "pipeline.config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["require_data_tests"] = True
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+        r = self.run_orch("--dry-run")
+        self.assertNotEqual(r.returncode, 0)
+        msg = r.stdout + r.stderr
+        self.assertIn("cat writes src/shared/Catalog/Weapons", msg)
+        self.assertIn("require_data_tests", msg)
+        self.assertNotIn("done writes", msg)
+
     # Item 17.2: Cross-task playtest error in src/client/ sets owner needs_review & feeds next run
     def test_cross_task_playtest_error_client_script_item17_2(self):
         (self.dir / "fake_pt.py").write_text(

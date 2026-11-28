@@ -1427,6 +1427,29 @@ def config_owner_task_ids(tasks):
     return [t["id"] for t in (tasks or ()) if task_owns_config(t)]
 
 
+def data_test_gaps(tasks):
+    """Tasks that write catalog or variant entries but declare no playtest test of their own.
+
+    A task that writes only the loader (init.luau) owns no entries and is skipped. The result is
+    [(task_id, folder)], so the report can name both the task and the data it cannot verify.
+    """
+    gaps = []
+    for t in tasks or ():
+        folders = set()
+        for o in t.get("outputs", []):
+            rel = clean_path(o) or ""
+            if not rel.endswith(".luau") or rel.endswith("/init.luau"):
+                continue
+            if infer_kind(rel) in ("catalog", "variant"):
+                folders.add(rel.rsplit("/", 1)[0])
+        if not folders:
+            continue
+        tests = [n for n in ((t.get("playtest") or {}).get("tests") or ()) if n]
+        if not tests:
+            gaps.append((t["id"], sorted(folders)[0]))
+    return gaps
+
+
 def load_plan(path=TASKS_PATH):
     """Load tasks.json and return (phases, ordered_tasks). Synthesizes phase 1 if 'phases' is absent."""
     data = read_json(path)
@@ -3208,6 +3231,19 @@ def main():
     warn_checkers()
     for msg in scan_config_or_literals(ROOT):
         log(f"WARNING: {msg}")
+    gaps = data_test_gaps(selected)
+    if gaps:
+        gap_lines = [f"{tid} writes {folder}, but declares no test under playtest.tests"
+                     for tid, folder in gaps]
+        if cfg.get("require_data_tests"):
+            raise SystemExit(
+                "Data tasks need a test they own, so bad data fails its own task and can be "
+                "repaired:\n  " + "\n  ".join(gap_lines)
+                + "\nAdd the catalogue test to spec/tasks.json under playtest.tests "
+                  "(require_data_tests is on in pipeline.config.json)."
+            )
+        for gl in gap_lines:
+            log(f"WARNING: {gl} (set require_data_tests to make this blocking)")
     parallel = args.parallel or cfg.get("router", {}).get("max_parallel", 3)
     context_warn_chars = int(cfg.get("context_warn_chars", DEFAULT_CONTEXT_WARN_CHARS))
 

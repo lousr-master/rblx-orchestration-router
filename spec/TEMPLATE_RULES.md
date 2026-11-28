@@ -26,3 +26,5 @@ TEMPLATE RULES (every task follows these)
 
 13\. Never give a Config name a literal fallback. `Config.NAME or {}` and `Config.NAME or otherValue` are fine; `Config.NAME or 5`, `or "text"`, `or true` and `or nil` fail the checks. Put the value in Config and read it directly, so a person changing the game edits Config only.
 
+14\. The task that writes a catalog declares that catalog's test under its own playtest.tests, and the test measures the entries: their count, their references and the bounds they produce. A test that only checks the fields exist cannot fail the task that owns bad data.
+

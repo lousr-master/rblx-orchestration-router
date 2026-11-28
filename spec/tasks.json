@@ -41,7 +41,12 @@
       ],
       "depends_on": [
         "config"
-      ]
+      ],
+      "playtest": {
+        "tests": [
+          "enemies-valid"
+        ]
+      }
     },
     {
       "id": "catalog-weapons",
@@ -56,7 +61,12 @@
       "depends_on": [
         "config",
         "swing-core"
-      ]
+      ],
+      "playtest": {
+        "tests": [
+          "weapons-valid"
+        ]
+      }
     },
     {
       "id": "catalog-waves",
@@ -72,7 +82,12 @@
       "depends_on": [
         "config",
         "catalog-enemies"
-      ]
+      ],
+      "playtest": {
+        "tests": [
+          "waves-valid"
+        ]
+      }
     },
     {
       "id": "swing-core",
@@ -310,7 +325,12 @@
       "depends_on": [
         "config-large",
         "catalog-waves"
-      ]
+      ],
+      "playtest": {
+        "tests": [
+          "modes-valid"
+        ]
+      }
     },
     {
       "id": "catalog-arenas",
@@ -324,7 +344,12 @@
       ],
       "depends_on": [
         "config-large"
-      ]
+      ],
+      "playtest": {
+        "tests": [
+          "arenas-valid"
+        ]
+      }
     },
     {
       "id": "remotes",
