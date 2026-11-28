@@ -3,15 +3,16 @@
 FILE: src/client/LobbyUi.client.luau
 OWNER TASK: lobby-ui
 KIND: core
-PURPOSE: Lobby UI LocalScript that displays ready button, mode/arena selection buttons, and countdown/notify messages.
-USES: Config, Catalog/Modes, Catalog/Arenas
-VALUES USED: REMOTES_FOLDER_NAME, REMOTE_READY, REMOTE_SELECT_MODE, REMOTE_SELECT_ARENA, REMOTE_NOTIFY, ATTR_READY, ATTR_VOTE_MODE, ATTR_VOTE_ARENA, ATTR_MATCH_STATE, MATCH_LOBBY, MATCH_STARTING, START_COUNTDOWN_SECONDS
-HOW TO CHANGE: Edit Config values for names, texts, and timing; modify button styles in the script.
-HOW TO ADD: Add new mode/arena entries to their respective catalogs; buttons are created dynamically.
+PURPOSE: Creates a lobby UI LocalScript that displays a ready button, mode/arena selection buttons, countdown text, and notify messages, sliding in/out from the screen edge using TweenService when showing/hiding.
+USES: Config
+VALUES USED: PANEL_SLIDE_SECONDS, REMOTES_FOLDER_NAME, REMOTE_READY, REMOTE_SELECT_MODE, REMOTE_SELECT_ARENA, REMOTE_NOTIFY, ATTR_READY, ATTR_VOTE_MODE, ATTR_VOTE_ARENA, ATTR_MATCH_STATE, MATCH_LOBBY, MATCH_STARTING, START_COUNTDOWN_SECONDS
+HOW TO CHANGE: Edit Config values for names, texts, and timing in the respective Config files; modify button styles or sliding duration in the script; add new mode/arena entries to their catalogs for automatic button generation. The PANEL_SLIDE_SECONDS value is read from Config.Match.luau.
+HOW TO ADD: Add new mode/arena entries to src/shared/Catalog/Modes/ or src/shared/Catalog/Arenas/; buttons are created dynamically from the catalog entries.
 ]]
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -24,11 +25,12 @@ ScreenGui.Name = "LobbyUi"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = player:WaitForChild("PlayerGui")
 
--- Main frame (visible in LOBBY/STARTING, hidden otherwise)
+-- Main frame that slides in/out from screen edge
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.fromOffset(350, 420)
-MainFrame.Position = UDim2.new(0.5, -175, 0.5, -210)
+-- Initially off-screen right (position will be animated in)
+MainFrame.Position = UDim2.new(1.5, 0, 0.5, -210)
 MainFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
 MainFrame.Visible = false
 MainFrame.Parent = ScreenGui
@@ -104,7 +106,25 @@ ArenaTitle.Font = Enum.Font.SourceSansBold
 ArenaTitle.TextSize = 14
 ArenaTitle.Parent = MainFrame
 
--- Get remotes
+-- Tween info for panel sliding (uses Config.PANEL_SLIDE_SECONDS)
+local slideInInfo =
+	TweenInfo.new(Config.PANEL_SLIDE_SECONDS, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local slideOutInfo =
+	TweenInfo.new(Config.PANEL_SLIDE_SECONDS, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+-- Slide panel in from screen edge
+local function slidePanelIn()
+	local goal = { Position = UDim2.new(0.5, -175, 0.5, -210) }
+	TweenService:Create(MainFrame, slideInInfo, goal):Play()
+end
+
+-- Slide panel out to screen edge
+local function slidePanelOut()
+	local goal = { Position = UDim2.new(1.5, 0, 0.5, -210) }
+	TweenService:Create(MainFrame, slideOutInfo, goal):Play()
+end
+
+-- Get remotes folder and individual remotes
 local remotesFolder = ReplicatedStorage:WaitForChild(Config.REMOTES_FOLDER_NAME)
 local readyRemote = remotesFolder:WaitForChild(Config.REMOTE_READY)
 local selectModeRemote = remotesFolder:WaitForChild(Config.REMOTE_SELECT_MODE)
@@ -112,12 +132,17 @@ local selectArenaRemote = remotesFolder:WaitForChild(Config.REMOTE_SELECT_ARENA)
 local notifyRemote = remotesFolder:WaitForChild(Config.REMOTE_NOTIFY)
 
 -- Track mode buttons for highlighting
-local modeButtons = {}
-local arenaButtons = {}
+local modeButtons = {} -- {id = button}
+local arenaButtons = {} -- {id = button}
 
--- Create mode buttons
+-- Create mode buttons from catalog
 local function createModeButtons()
-	local modeCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Modes"))
+	local success, modeCatalog =
+		pcall(require, Shared:WaitForChild("Catalog"):WaitForChild("Modes"))
+	if not success then
+		warn("Could not load mode catalog")
+		return
+	end
 	local modes = modeCatalog.all()
 
 	local yPos = 0
@@ -144,9 +169,14 @@ local function createModeButtons()
 	ModeContainer.CanvasSize = UDim2.fromOffset(0, yPos)
 end
 
--- Create arena buttons
+-- Create arena buttons from catalog
 local function createArenaButtons()
-	local arenaCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))
+	local success, arenaCatalog =
+		pcall(require, Shared:WaitForChild("Catalog"):WaitForChild("Arenas"))
+	if not success then
+		warn("Could not load arena catalog")
+		return
+	end
 	local arenas = arenaCatalog.all()
 
 	local yPos = 0
@@ -173,7 +203,7 @@ local function createArenaButtons()
 	ArenaContainer.CanvasSize = UDim2.fromOffset(0, yPos)
 end
 
--- Update ready button state
+-- Update ready button state based on player attribute
 local function updateReadyButton()
 	local isReady = player:GetAttribute(Config.ATTR_READY) or false
 	ReadyButton.Text = "Ready: " .. (isReady and "ON" or "OFF")
@@ -181,7 +211,7 @@ local function updateReadyButton()
 		or Color3.fromRGB(100, 100, 255)
 end
 
--- Update vote button highlights
+-- Update vote button highlights based on player's current votes
 local function updateVoteHighlights()
 	local voteMode = player:GetAttribute(Config.ATTR_VOTE_MODE)
 	local voteArena = player:GetAttribute(Config.ATTR_VOTE_ARENA)
@@ -197,18 +227,32 @@ local function updateVoteHighlights()
 	end
 end
 
--- Handle match state changes
+-- Update match state: slide panel, show/hide, and show countdown text during STARTING
 local function updateMatchState()
 	local state = Workspace:GetAttribute(Config.ATTR_MATCH_STATE)
 
 	if state == Config.MATCH_LOBBY or state == Config.MATCH_STARTING then
+		slidePanelIn()
 		MainFrame.Visible = true
+		-- Show countdown text only during STARTING
+		if state == Config.MATCH_STARTING then
+			NotificationLabel.Visible = true
+			NotificationLabel.Text =
+				string.format("Round starting in %d seconds...", Config.START_COUNTDOWN_SECONDS)
+		else
+			NotificationLabel.Visible = false
+		end
 	else
-		MainFrame.Visible = false
+		slidePanelOut()
+		-- Wait for slide out to complete, then hide
+		task.delay(Config.PANEL_SLIDE_SECONDS + 0.1, function()
+			MainFrame.Visible = false
+			NotificationLabel.Visible = false
+		end)
 	end
 end
 
--- Handle countdown text
+-- Update countdown text based on match state
 local function updateCountdown()
 	local state = Workspace:GetAttribute(Config.ATTR_MATCH_STATE)
 
@@ -221,26 +265,24 @@ local function updateCountdown()
 	end
 end
 
--- Ready button click handler
+-- Ready button click: toggle ready state and fire remote
 ReadyButton.MouseButton1Click:Connect(function()
 	local isReady = player:GetAttribute(Config.ATTR_READY) or false
 	readyRemote:FireServer(not isReady)
 end)
 
--- Notify remote handler (server to client)
+-- Notify remote handler (server to client): show message for 3 seconds
 notifyRemote.OnClientEvent:Connect(function(text)
 	NotificationLabel.Visible = true
 	NotificationLabel.Text = text
 
 	-- Hide after 3 seconds
 	task.delay(3, function()
-		if NotificationLabel.Text == text then
-			NotificationLabel.Visible = false
-		end
+		NotificationLabel.Visible = false
 	end)
 end)
 
--- Attribute change listeners
+-- Attribute change listeners (react to changes, no polling)
 player:GetAttributeChangedSignal(Config.ATTR_READY):Connect(updateReadyButton)
 player:GetAttributeChangedSignal(Config.ATTR_VOTE_MODE):Connect(updateVoteHighlights)
 player:GetAttributeChangedSignal(Config.ATTR_VOTE_ARENA):Connect(updateVoteHighlights)
@@ -249,10 +291,15 @@ Workspace:GetAttributeChangedSignal(Config.ATTR_MATCH_STATE):Connect(function()
 	updateCountdown()
 end)
 
--- Initialize
+-- Initialize UI elements
 createModeButtons()
 createArenaButtons()
 updateReadyButton()
 updateVoteHighlights()
-updateMatchState()
-updateCountdown()
+-- Check initial match state and slide panel in if needed
+local initialState = Workspace:GetAttribute(Config.ATTR_MATCH_STATE)
+if initialState == Config.MATCH_LOBBY or initialState == Config.MATCH_STARTING then
+	slidePanelIn()
+	MainFrame.Visible = true
+	updateCountdown()
+end

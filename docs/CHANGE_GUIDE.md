@@ -96,14 +96,14 @@
 ## config-large
 
 - **src/shared/Config/Match.luau**
-  - HOW TO CHANGE: Edit individual values in each file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range.
-  - HOW TO ADD: Add new fields to the appropriate Config file or extend the existing tables; the init.luau merger will automatically incorporate them.
+  - HOW TO CHANGE: Edit individual values directly in each Config file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range. The init.luau automatically merges all child ModuleScripts, so adding new config files requires no changes to init.luau.
+  - HOW TO ADD: Add new ModuleScripts to the src/shared/Config/ folder for additional values; init.luau will merge them automatically and warn on name conflicts, or require them directly by name from other scripts.
 - **src/shared/Config/Progress.luau**
-  - HOW TO CHANGE: Edit individual values in each file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range.
-  - HOW TO ADD: Add new fields to the appropriate Config file or extend the existing tables; the init.luau merger will automatically incorporate them.
+  - HOW TO CHANGE: Edit individual values directly in each Config file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range. The init.luau automatically merges all child ModuleScripts, so adding new config files requires no changes to init.luau.
+  - HOW TO ADD: Add new ModuleScripts to the src/shared/Config/ folder for additional values; init.luau will merge them automatically and warn on name conflicts, or require them directly by name from other scripts.
 - **src/shared/Config/Remotes.luau**
-  - HOW TO CHANGE: Edit individual values in each file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range.
-  - HOW TO ADD: Add new fields to the appropriate Config file or extend the existing tables; the init.luau merger will automatically incorporate them.
+  - HOW TO CHANGE: Edit individual values directly in each Config file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range. The init.luau automatically merges all child ModuleScripts, so adding new config files requires no changes to init.luau.
+  - HOW TO ADD: Add new ModuleScripts to the src/shared/Config/ folder for additional values; init.luau will merge them automatically and warn on name conflicts, or require them directly by name from other scripts.
 
 ## catalog-arenas
 
@@ -117,9 +117,11 @@
 ## world-build-v2
 
 - **src/server/tests/WorldTest.server.luau**
-  - HOW TO CHANGE: Edit this file or its Config values.
+  - HOW TO CHANGE: Update the plain-data constants and ARENA_ENTRIES / WEAPON_TOOL_NAMES tables in studio/build/WorldBuild.luau to stay aligned with Config and Catalog files.
+  - HOW TO ADD: Add a new entry table to ARENA_ENTRIES (with unique id and slot) or tool name to WEAPON_TOOL_NAMES in studio/build/WorldBuild.luau matching the new catalog file.
 - **studio/build/WorldBuild.luau**
-  - HOW TO CHANGE: Edit this file or its Config values.
+  - HOW TO CHANGE: Update the plain-data constants and ARENA_ENTRIES / WEAPON_TOOL_NAMES tables in studio/build/WorldBuild.luau to stay aligned with Config and Catalog files.
+  - HOW TO ADD: Add a new entry table to ARENA_ENTRIES (with unique id and slot) or tool name to WEAPON_TOOL_NAMES in studio/build/WorldBuild.luau matching the new catalog file.
 
 ## weapon-combat
 
@@ -142,11 +144,9 @@
 ## catalog-modes
 
 - **src/shared/Catalog/Modes/Normal.luau**
-  - HOW TO CHANGE: Edit the Normal.luau entry fields or add new mode ModuleScripts in src/shared/Catalog/Modes/ following the same format; the loader will validate ids and field types.
-  - HOW TO ADD: Create a new ModuleScript under src/shared/Catalog/Modes/ with the required entry fields (id, displayName, healthMultiplier, speedMultiplier, damageMultiplier, coinMultiplier, waveIds, endless, endlessGrowth); the loader will automatically include it.
+  - HOW TO CHANGE: Edit this file or its Config values.
 - **src/shared/Catalog/Modes/init.luau**
-  - HOW TO CHANGE: Edit the Normal.luau entry fields or add new mode ModuleScripts in src/shared/Catalog/Modes/ following the same format; the loader will validate ids and field types.
-  - HOW TO ADD: Create a new ModuleScript under src/shared/Catalog/Modes/ with the required entry fields (id, displayName, healthMultiplier, speedMultiplier, damageMultiplier, coinMultiplier, waveIds, endless, endlessGrowth); the loader will automatically include it.
+  - HOW TO CHANGE: Edit this file or its Config values.
 
 ## remotes
 
@@ -192,8 +192,8 @@
 ## lobby-ui
 
 - **src/client/LobbyUi.client.luau**
-  - HOW TO CHANGE: Edit Config values for names, texts, and timing; modify button styles in the script.
-  - HOW TO ADD: Add new mode/arena entries to their respective catalogs; buttons are created dynamically.
+  - HOW TO CHANGE: Edit Config values for names, texts, and timing in the respective Config files; modify button styles or sliding duration in the script; add new mode/arena entries to their catalogs for automatic button generation. The PANEL_SLIDE_SECONDS value is read from Config.Match.luau.
+  - HOW TO ADD: Add new mode/arena entries to src/shared/Catalog/Modes/ or src/shared/Catalog/Arenas/; buttons are created dynamically from the catalog entries.
 
 ## Four levels of change
 

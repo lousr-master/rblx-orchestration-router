@@ -1,23 +1,23 @@
 # Project Map
 
-Generated: 2026-11-25 20:07:57
+Generated: 2026-11-27 12:31:50
 
 ## Files
 
 | Path | KIND | Owner Task | PURPOSE |
 | --- | --- | --- | --- |
-| studio/build/WorldBuild.luau | build | world-build-v2 | Generated module. |
+| studio/build/WorldBuild.luau | build | world-build-v2 | Builds the lobby, per-entry arena models, weapon Tools, and wave HUD in Studio Edit mode and verifies the built world against Config and Catalog modules in playtest. |
 | src/shared/Catalog/Arenas/Arena.luau | catalog | catalog-arenas | Create the Arenas catalog with one Arena entry (id 'Arena', displayName 'Courtyard', sizeX 120, sizeZ 120, wallHeight 20, dark gray floor, lighter gray wall, enemySpawnCount 6, empty props list) and a loader/validator following the same interface as other catalog loaders. |
 | src/shared/Catalog/Enemies/Chaser.luau | catalog | catalog-enemies | Provides the enemy catalog loader and enemy entries (Chaser and Shooter). |
 | src/shared/Catalog/Enemies/Shooter.luau | catalog | catalog-enemies | Provides the enemy catalog loader and enemy entries (Chaser and Shooter). |
-| src/shared/Catalog/Modes/Normal.luau | catalog | catalog-modes | Provides a mode catalog with a loader/validator and a single Normal mode entry that references the existing wave entries. |
+| src/shared/Catalog/Modes/Normal.luau | catalog | catalog-modes | Generated module. |
 | src/shared/Catalog/Waves/Wave1.luau | catalog | catalog-waves | Provides the wave catalog system for Wave Survival template with loader and three default wave entries (Wave1: 3 Chasers, Wave2: 5 Chasers with increased health/speed, Wave3: 5 Chasers and 2 Shooters with further increased health/speed). |
 | src/shared/Catalog/Waves/Wave2.luau | catalog | catalog-waves | Provides the wave catalog system for Wave Survival template with loader and three default wave entries (Wave1: 3 Chasers, Wave2: 5 Chasers with increased health/speed, Wave3: 5 Chasers and 2 Shooters with further increased health/speed). |
 | src/shared/Catalog/Waves/Wave3.luau | catalog | catalog-waves | Provides the wave catalog system for Wave Survival template with loader and three default wave entries (Wave1: 3 Chasers, Wave2: 5 Chasers with increased health/speed, Wave3: 5 Chasers and 2 Shooters with further increased health/speed). |
 | src/shared/Catalog/Weapons/Sword.luau | catalog | catalog-weapons | Weapons catalog for Wave Survival template - provides loader that automatically discovers weapon entries and two entries (Sword with FrontArc variant, Whirl with Spin variant). |
 | src/shared/Catalog/Weapons/Whirl.luau | catalog | catalog-weapons | Weapons catalog for Wave Survival template - provides loader that automatically discovers weapon entries and two entries (Sword with FrontArc variant, Whirl with Spin variant). |
 | src/client/CombatFeedback.client.luau | core | weapon-combat | Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite. |
-| src/client/LobbyUi.client.luau | core | lobby-ui | Lobby UI LocalScript that displays ready button, mode/arena selection buttons, and countdown/notify messages. |
+| src/client/LobbyUi.client.luau | core | lobby-ui | Creates a lobby UI LocalScript that displays a ready button, mode/arena selection buttons, countdown text, and notify messages, sliding in/out from the screen edge using TweenService when showing/hiding. |
 | src/client/WaveHud.client.luau | core | wave-hud | Client-side HUD script that displays wave number, enemies remaining, and game status by reading Workspace attributes and Config values. |
 | src/server/CombatService.server.luau | core | weapon-combat | Implements server-side weapon combat logic, player leaderstats Kills tracking, client combat hit visual feedback (highlights and hitmarker), and the CombatTest validation suite. |
 | src/server/MatchService.server.luau | core | match-service | Implements the server-side match flow (Lobby, Starting countdown, Round, Results) with remote voting/ready handlers and a playtest suite for match startup and mode/arena catalog validation. |
@@ -26,7 +26,7 @@ Generated: 2026-11-25 20:07:57
 | src/server/WaveService.server.luau | core | wave-core-v2 | Reworks WaveService to run mode-driven waves in the chosen arena synchronized with MatchService's MatchState, and updates CoreTest to validate wave start, enemy counts, kill tracking, and enemy chasing. |
 | src/shared/Catalog/Arenas/init.luau | core | catalog-arenas | Create the Arenas catalog with one Arena entry (id 'Arena', displayName 'Courtyard', sizeX 120, sizeZ 120, wallHeight 20, dark gray floor, lighter gray wall, enemySpawnCount 6, empty props list) and a loader/validator following the same interface as other catalog loaders. |
 | src/shared/Catalog/Enemies/init.luau | core | catalog-enemies | Provides the enemy catalog loader and enemy entries (Chaser and Shooter). |
-| src/shared/Catalog/Modes/init.luau | core | catalog-modes | Provides a mode catalog with a loader/validator and a single Normal mode entry that references the existing wave entries. |
+| src/shared/Catalog/Modes/init.luau | core | catalog-modes | Generated module. |
 | src/shared/Catalog/Waves/init.luau | core | catalog-waves | Provides the wave catalog system for Wave Survival template with loader and three default wave entries (Wave1: 3 Chasers, Wave2: 5 Chasers with increased health/speed, Wave3: 5 Chasers and 2 Shooters with further increased health/speed). |
 | src/shared/Catalog/Weapons/init.luau | core | catalog-weapons | Weapons catalog for Wave Survival template - provides loader that automatically discovers weapon entries and two entries (Sword with FrontArc variant, Whirl with Spin variant). |
 | src/shared/Config/init.luau | core | config | Provides centralized gameplay configuration for the Wave Survival template, defining shared instance names, tags, attributes, state strings, wave timing values, and combat parameters that all other modules read. |
@@ -41,11 +41,11 @@ Generated: 2026-11-25 20:07:57
 | src/server/tests/RemotesTest.server.luau | test | remotes | Implements the Remotes module for server-side communication handling, including initialization, validation, rate-limiting, and dispatching. |
 | src/server/tests/TemplateTest.server.luau | test | template-test | Template test script that validates catalog entries and variant targeting logic, printing PIPELINE_PASS for each test and PIPELINE_DONE at the end. |
 | src/server/tests/VariantEnemyTest.server.luau | test | variants-enemy | Implements Chase and Shoot enemy AI variants and a test script to verify movement and combat logic. |
-| src/server/tests/WorldTest.server.luau | test | world-build-v2 | Generated module. |
+| src/server/tests/WorldTest.server.luau | test | world-build-v2 | Builds the lobby, per-entry arena models, weapon Tools, and wave HUD in Studio Edit mode and verifies the built world against Config and Catalog modules in playtest. |
 | src/shared/Config/Combat.luau | values | config | Provides centralized gameplay configuration for the Wave Survival template, defining shared instance names, tags, attributes, state strings, wave timing values, and combat parameters that all other modules read. |
-| src/shared/Config/Match.luau | values | config-large | Provide three Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling the match flow, remote validation, and player progression saving. |
-| src/shared/Config/Progress.luau | values | config-large | Provide three Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling the match flow, remote validation, and player progression saving. |
-| src/shared/Config/Remotes.luau | values | config-large | Provide three Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling the match flow, remote validation, and player progression saving. |
+| src/shared/Config/Match.luau | values | config-large | Provides three foundational Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling match flow, client-server remotes, and player progression saving for the Wave Survival template. |
+| src/shared/Config/Progress.luau | values | config-large | Provides three foundational Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling match flow, client-server remotes, and player progression saving for the Wave Survival template. |
+| src/shared/Config/Remotes.luau | values | config-large | Provides three foundational Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling match flow, client-server remotes, and player progression saving for the Wave Survival template. |
 | src/shared/Config/Shared.luau | values | config | Provides centralized gameplay configuration for the Wave Survival template, defining shared instance names, tags, attributes, state strings, wave timing values, and combat parameters that all other modules read. |
 | src/shared/Config/Wave.luau | values | config | Provides centralized gameplay configuration for the Wave Survival template, defining shared instance names, tags, attributes, state strings, wave timing values, and combat parameters that all other modules read. |
 | src/shared/Variants/Chase.luau | variant | variants-enemy | Implements Chase and Shoot enemy AI variants and a test script to verify movement and combat logic. |
@@ -57,11 +57,14 @@ Generated: 2026-11-25 20:07:57
 
 - ARENAS_FOLDER_NAME (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/WorldTest.server.luau
 - ARENA_NAME (src/shared/Config/Shared.luau): src/server/WaveService.server.luau
-- ARENA_SPACING (src/shared/Config/Match.luau): none
+- ARENA_SPACING (src/shared/Config/Match.luau): src/server/tests/WorldTest.server.luau
 - ATTR_ARENA_ID (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/MatchTest.server.luau
 - ATTR_COINS (src/shared/Config/Progress.luau): src/server/Modules/PlayerData.luau, src/server/tests/PlayerDataTest.server.luau
+- ATTR_DAMAGE_BUFF (src/shared/Config/Progress.luau): none
+- ATTR_DAMAGE_MULT (src/shared/Config/Progress.luau): none
 - ATTR_ENEMIES_LEFT (src/shared/Config/Shared.luau): src/client/WaveHud.client.luau, src/server/WaveService.server.luau, src/server/tests/CoreTest.server.luau, src/server/tests/FullRunTest.server.luau
 - ATTR_ENEMY_ID (src/shared/Config/Shared.luau): src/server/WaveService.server.luau, src/server/tests/EnemyFactoryTest.server.luau, src/shared/EnemyFactory.luau
+- ATTR_LAST_HIT_BY (src/shared/Config/Progress.luau): none
 - ATTR_LEVEL (src/shared/Config/Progress.luau): src/server/Modules/PlayerData.luau, src/server/tests/PlayerDataTest.server.luau
 - ATTR_MATCH_STATE (src/shared/Config/Match.luau): src/client/LobbyUi.client.luau, src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/MatchTest.server.luau
 - ATTR_MODE_ID (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/CoreTest.server.luau, src/server/tests/MatchTest.server.luau
@@ -74,7 +77,7 @@ Generated: 2026-11-25 20:07:57
 - ATTR_XP (src/shared/Config/Progress.luau): src/server/Modules/PlayerData.luau, src/server/tests/PlayerDataTest.server.luau
 - AUTOSAVE_SECONDS (src/shared/Config/Progress.luau): src/server/Modules/PlayerData.luau
 - DATASTORE_NAME (src/shared/Config/Progress.luau): src/server/Modules/PlayerData.luau
-- DEFAULT_ARENA (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/MatchTest.server.luau, src/server/tests/WorldTest.server.luau
+- DEFAULT_ARENA (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/MatchTest.server.luau
 - DEFAULT_MODE (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/CoreTest.server.luau, src/server/tests/MatchTest.server.luau
 - ENEMIES_FOLDER_NAME (src/shared/Config/Shared.luau): src/client/CombatFeedback.client.luau, src/server/WaveService.server.luau, src/server/tests/CoreTest.server.luau, src/server/tests/FullRunTest.server.luau
 - ENEMIES_LABEL_FORMAT (src/shared/Config/Wave.luau): src/client/WaveHud.client.luau
@@ -92,11 +95,14 @@ Generated: 2026-11-25 20:07:57
 - KILL_FLASH_SECONDS (src/shared/Config/Combat.luau): src/client/CombatFeedback.client.luau
 - LOBBY_AUTOSTART_SECONDS (src/shared/Config/Match.luau): src/server/MatchService.server.luau
 - LOBBY_NAME (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/tests/WorldTest.server.luau
+- LOBBY_SIZE_X (src/shared/Config/Match.luau): src/server/tests/WorldTest.server.luau
+- LOBBY_SIZE_Z (src/shared/Config/Match.luau): src/server/tests/WorldTest.server.luau
 - LOBBY_SPAWN_NAME (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/tests/WorldTest.server.luau
 - MATCH_LOBBY (src/shared/Config/Match.luau): src/client/LobbyUi.client.luau, src/server/MatchService.server.luau, src/server/WaveService.server.luau
 - MATCH_RESULTS (src/shared/Config/Match.luau): src/server/MatchService.server.luau
 - MATCH_ROUND (src/shared/Config/Match.luau): src/server/MatchService.server.luau, src/server/WaveService.server.luau, src/server/tests/MatchTest.server.luau
 - MATCH_STARTING (src/shared/Config/Match.luau): src/client/LobbyUi.client.luau, src/server/MatchService.server.luau
+- PANEL_SLIDE_SECONDS (src/shared/Config/Match.luau): src/client/LobbyUi.client.luau
 - PLAYER_SPAWN_NAME (src/shared/Config/Shared.luau): src/server/MatchService.server.luau, src/server/tests/WorldTest.server.luau
 - REMOTES_FOLDER_NAME (src/shared/Config/Remotes.luau): src/client/LobbyUi.client.luau, src/server/Modules/Remotes.luau, src/server/tests/RemotesTest.server.luau
 - REMOTE_BUY_UPGRADE (src/shared/Config/Remotes.luau): src/server/Modules/Remotes.luau, src/server/tests/RemotesTest.server.luau
@@ -156,7 +162,7 @@ Generated: 2026-11-25 20:07:57
 - RemotesTest.server.luau: Implements the Remotes module for server-side communication handling, including initialization, validation, rate-limiting, and dispatching.
 - TemplateTest.server.luau: Template test script that validates catalog entries and variant targeting logic, printing PIPELINE_PASS for each test and PIPELINE_DONE at the end.
 - VariantEnemyTest.server.luau: Implements Chase and Shoot enemy AI variants and a test script to verify movement and combat logic.
-- WorldTest.server.luau: Generated module.
+- WorldTest.server.luau: Builds the lobby, per-entry arena models, weapon Tools, and wave HUD in Studio Edit mode and verifies the built world against Config and Catalog modules in playtest.
 
 ## Files without a valid header
 

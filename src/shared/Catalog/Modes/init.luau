@@ -3,11 +3,11 @@
 FILE: src/shared/Catalog/Modes/init.luau
 OWNER TASK: catalog-modes
 KIND: core
-PURPOSE: Provides a mode catalog with a loader/validator and a single Normal mode entry that references the existing wave entries.
+PURPOSE: Generated module.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit the Normal.luau entry fields or add new mode ModuleScripts in src/shared/Catalog/Modes/ following the same format; the loader will validate ids and field types.
-HOW TO ADD: Create a new ModuleScript under src/shared/Catalog/Modes/ with the required entry fields (id, displayName, healthMultiplier, speedMultiplier, damageMultiplier, coinMultiplier, waveIds, endless, endlessGrowth); the loader will automatically include it.
+HOW TO CHANGE: Edit this file or its Config values.
+HOW TO ADD: none
 ]]
 local function loadEntries()
 	local entries = {}
@@ -24,7 +24,23 @@ local function loadEntries()
 			get = function()
 				return nil
 			end,
+			all = function()
+				return {}
+			end,
+			count = function()
+				return 0
+			end,
 		}
+	end
+
+	-- Build a set of valid wave ids from the wave catalog for validation
+	local validWaveIds = {}
+	if success then
+		for _, wave in ipairs(waveCatalog.all()) do
+			if wave and wave.id then
+				validWaveIds[wave.id] = true
+			end
+		end
 	end
 
 	for _, child in ipairs(script:GetChildren()) do
@@ -41,31 +57,45 @@ local function loadEntries()
 				continue
 			end
 
-			-- Validate waveIds (must be a table of strings)
+			-- Validate waveIds (must be a table)
 			if not entry.waveIds or type(entry.waveIds) ~= "table" then
 				warn(string.format("%s: missing or invalid 'waveIds' field", child.Name))
 				continue
 			end
 
-			-- Validate each wave id exists in wave catalog
-			local waveIdsValid = true
-			for _, waveId in ipairs(entry.waveIds) do
-				local wave = waveCatalog.get(waveId)
-				if not wave then
-					warn(
-						string.format(
-							"%s: waveIds['%s'] wave id not found in wave catalog",
-							child.Name,
-							waveId
-						)
-					)
-					waveIdsValid = false
-					break
+			-- Resolve waveIds: if empty, use all from wave catalog sorted by order; if non-empty, validate each exists
+			local resolvedWaveIds = {}
+			if #entry.waveIds == 0 then
+				-- Empty list: replace with all wave ids from wave catalog sorted by 'order'
+				if success then
+					local allWaves = waveCatalog.all()
+					table.sort(allWaves, function(a, b)
+						return (a.order or 0) < (b.order or 0)
+					end)
+					for _, wave in ipairs(allWaves) do
+						table.insert(resolvedWaveIds, wave.id)
+					end
 				end
-			end
-
-			if not waveIdsValid then
-				continue
+			else
+				-- Non-empty: validate each id exists in wave catalog
+				local waveIdsValid = true
+				for _, waveId in ipairs(entry.waveIds) do
+					if not validWaveIds[waveId] then
+						warn(
+							string.format(
+								"%s: waveIds['%s'] wave id not found in wave catalog",
+								child.Name,
+								waveId
+							)
+						)
+						waveIdsValid = false
+						break
+					end
+				end
+				if not waveIdsValid then
+					continue
+				end
+				resolvedWaveIds = entry.waveIds
 			end
 
 			-- Validate endlessGrowth (must be number >= 0)
@@ -77,6 +107,15 @@ local function loadEntries()
 				warn(string.format("%s: 'endlessGrowth' must be a number >= 0", child.Name))
 				continue
 			end
+
+			-- Validate endless (must be boolean)
+			if type(entry.endless) ~= "boolean" then
+				warn(string.format("%s: 'endless' must be a boolean", child.Name))
+				continue
+			end
+
+			-- Merge resolved waveIds into entry
+			entry.waveIds = resolvedWaveIds
 
 			entries[entry.id] = entry
 		end

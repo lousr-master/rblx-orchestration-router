@@ -3,11 +3,11 @@
 FILE: src/shared/Config/Remotes.luau
 OWNER TASK: config-large
 KIND: values
-PURPOSE: Provide three Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling the match flow, remote validation, and player progression saving.
+PURPOSE: Provides three foundational Config modules (Match, Remotes, Progress) with exact shared names, attribute strings, and rate values required by the config-large slice, enabling match flow, client-server remotes, and player progression saving for the Wave Survival template.
 USES: none
 VALUES USED: none
-HOW TO CHANGE: Edit individual values in each file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range.
-HOW TO ADD: Add new fields to the appropriate Config file or extend the existing tables; the init.luau merger will automatically incorporate them.
+HOW TO CHANGE: Edit individual values directly in each Config file; all editable fields are marked with -- EDIT: comments describing meaning, unit, and normal range. The init.luau automatically merges all child ModuleScripts, so adding new config files requires no changes to init.luau.
+HOW TO ADD: Add new ModuleScripts to the src/shared/Config/ folder for additional values; init.luau will merge them automatically and warn on name conflicts, or require them directly by name from other scripts.
 ]]
 -- EDIT: Folder name in ReplicatedStorage for remotes
 local REMOTES_FOLDER_NAME: string = "Remotes" -- Name of the folder in ReplicatedStorage
