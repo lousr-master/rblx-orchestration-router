@@ -22,3 +22,5 @@ TEMPLATE RULES (every task follows these)
 
 11\. One catalog test covers every entry of a catalog. Do not write a test for each entry.
 
+12\. Lint warnings fail the checks. When a UDim2 value only sets scale or only sets offset, write it with UDim2.fromScale or UDim2.fromOffset instead of UDim2.new.
+
