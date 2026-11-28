@@ -2648,6 +2648,30 @@ def run_one(task, by_id, router, cfg, spec, contract, run_dir, stats=None, progr
         f"({time.monotonic() - t0:.1f}s){prog_s}")
     return r
 
+def requeue_owner(result, results, running_ids, requeued, retried):
+    """Decide whether a failure should re-run the file's owner. Returns (owner, evidence) or None.
+
+    This is the only place blame becomes an action, under hard guards: the task must not be ok, the
+    owner must not be running or already re-queued in this run, the task is retried at most once, and
+    the owner must not itself blame this task (no chains). An ordinary error carries no blame, so it
+    never re-queues anything.
+    """
+    if not result or result.get("status") == "ok":
+        return None
+    blame = result.get("blame") or {}
+    owner = blame.get("owner")
+    tid = result.get("id")
+    if not owner or owner == tid:
+        return None
+    if owner in running_ids or owner in requeued:
+        return None
+    if retried.get(tid, 0) >= 1:
+        return None
+    if ((results.get(owner) or {}).get("blame") or {}).get("owner") == tid:
+        return None
+    return owner, blame.get("evidence", "")
+
+
 def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel, stats=None,
             template_rules="", tasks=(), force_build=False):
     t_run = time.monotonic()
@@ -2663,6 +2687,7 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
     stop_hb = threading.Event()
     stop_reason = None
     pause_waits = []
+    requeued, retried, requeue_log = set(), {}, []
     start_heartbeat(stop_hb, lambda: (progress[1][0], progress[2]))
     try:
         with ThreadPoolExecutor(max_workers=max(1, parallel)) as ex:
@@ -2727,6 +2752,26 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
                                 msg = f"playtest log error found during {t['id']} playtest"
                                 if msg not in results[oid]["notes"]:
                                     results[oid]["notes"].append(msg)
+                        owner_ev = requeue_owner(r, results, {x["id"] for x in running.values()},
+                                                 requeued, retried)
+                        if owner_ev:
+                            oid, ev = owner_ev
+                            requeued.add(oid)
+                            retried[t["id"]] = retried.get(t["id"], 0) + 1
+                            results.pop(oid, None)
+                            results.pop(t["id"], None)
+                            failed.discard(oid)
+                            failed.discard(t["id"])
+                            state[oid] = "pending"
+                            state[t["id"]] = "pending"
+                            requeue_log.append({"task": t["id"], "owner": oid, "evidence": ev})
+                            state["_requeues"] = list(requeue_log)
+                            owner_task = by_id.get(oid)
+                            if owner_task:
+                                remaining.insert(0, owner_task)
+                            remaining.append(t)
+                            log(f"[{t['id']}] blame: {oid} ({ev}); re-queueing {oid}, "
+                                f"then retrying {t['id']} once")
                         state_json = json.dumps(state, indent=2)
                     STATE_PATH.write_text(state_json, encoding="utf-8")
     finally:
@@ -2869,6 +2914,10 @@ def write_report(results, run_dir, skipped, router,
     if blamed:
         lines.append("Blame found (reporting only, nothing re-queued): " + "; ".join(
             f"{r['id']} -> {r['blame']['owner']} ({r['blame']['evidence']})" for r in blamed))
+    requeues = (state or {}).get("_requeues") or []
+    if requeues:
+        lines.append("Owner re-queued, dependents not re-verified: " + "; ".join(
+            f"{q['task']} -> {q['owner']} ({q['evidence']})" for q in requeues))
     gaps = [r["foundation_gap"] for r in results if r.get("foundation_gap")]
     if gaps:
         lines.append("Foundation gaps: " + " | ".join(gaps))

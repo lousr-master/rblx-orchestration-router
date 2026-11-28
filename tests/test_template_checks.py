@@ -846,6 +846,70 @@ class TemplateChecksTests(unittest.TestCase):
         self.assertIsNone(self.mod.attribute_failure(
             "PIPELINE_FAIL: score: dropped on score crash", tasks_with_score, "score-hud"))
 
+    # Item A2: blame becomes one guarded re-queue, never a chain or a loop
+    def test_requeue_owner_guards_item_a2(self):
+        r = {"id": "builder", "status": "needs_review",
+             "blame": {"owner": "catalog", "evidence": "on Whirl", "stage": "playtest"}}
+        self.assertEqual(self.mod.requeue_owner(r, {}, set(), set(), {}),
+                         ("catalog", "on Whirl"))
+        # The owner is still running: wait for it instead of restarting it under itself.
+        self.assertIsNone(self.mod.requeue_owner(r, {}, {"catalog"}, set(), {}))
+        # One re-queue per owner per run.
+        self.assertIsNone(self.mod.requeue_owner(r, {}, set(), {"catalog"}, {}))
+        # A task is retried at most once.
+        self.assertIsNone(self.mod.requeue_owner(r, {}, set(), set(), {"builder": 1}))
+        # No chains: the owner already blames this task.
+        self.assertIsNone(self.mod.requeue_owner(
+            r, {"catalog": {"id": "catalog", "status": "needs_review",
+                            "blame": {"owner": "builder"}}}, set(), set(), {}))
+        # Nothing to re-queue without blame, on self-blame, or when the task passed.
+        self.assertIsNone(self.mod.requeue_owner({"id": "x"}, {}, set(), set(), {}))
+        self.assertIsNone(self.mod.requeue_owner(
+            {"id": "x", "blame": {"owner": "x"}}, {}, set(), set(), {}))
+        self.assertIsNone(self.mod.requeue_owner(
+            {"id": "x", "status": "ok", "blame": {"owner": "y"}}, {}, set(), set(), {}))
+
+    # Item A2: the scheduler re-runs the blamed owner, then retries the failed task once
+    def test_requeue_owner_reruns_owner_once_item_a2(self):
+        (self.dir / "fake_pt.py").write_text(
+            "import pathlib, sys\n"
+            "p = pathlib.Path('pt_a2.txt')\n"
+            "n = int(p.read_text()) if p.exists() else 0\n"
+            "p.write_text(str(n + 1))\n"
+            "if n == 0:\n"
+            "    sys.stdout.write('12:00:01.000  PIPELINE_FAIL: checkb: broken on A\\n')\n"
+            "else:\n"
+            "    sys.stdout.write('12:00:01.000  PIPELINE_PASS: checkb\\n')\n"
+            "sys.stdout.write('12:00:01.100  PIPELINE_DONE\\n')\n",
+            encoding="utf-8",
+        )
+        tasks = [
+            {"id": "a", "title": "a", "description": "d",
+             "outputs": ["src/shared/A.luau"], "depends_on": []},
+            {"id": "b", "title": "b", "description": "d",
+             "outputs": ["src/server/B.server.luau"], "depends_on": ["a"],
+             "playtest": {"tests": ["checkb"]}},
+        ]
+        cfg = {
+            "default_model": "a", "max_attempts": 1, "max_parallel": 1,
+            "models": {"a": {"base_url": self.mock.url("a"), "model": "model-a",
+                             "api_key_env": "TEST_KEY"}},
+            "playtest": {"command": [sys.executable, "fake_pt.py"], "timeout": 60},
+        }
+        (self.dir / "pipeline.config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (self.dir / "spec" / "tasks.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        st = json.loads((self.dir / "reports" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st.get("a"), "ok")
+        self.assertEqual(st.get("b"), "ok")
+        # 2 runs of a + 2 runs of b: the owner re-ran, the failed task retried once.
+        self.assertEqual(self.mock.calls["a"], 4, r.stdout)
+        self.assertIn("re-queueing a", r.stdout)
+        rep = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("Owner re-queued, dependents not re-verified: b -> a (on A)", rep)
+
     # Item 17.2: Cross-task playtest error in src/client/ sets owner needs_review & feeds next run
     def test_cross_task_playtest_error_client_script_item17_2(self):
         (self.dir / "fake_pt.py").write_text(
