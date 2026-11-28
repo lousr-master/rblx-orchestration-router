@@ -1,4 +1,5 @@
 reports/
+pack/
 __pycache__/
 .env
 *.rbxl
