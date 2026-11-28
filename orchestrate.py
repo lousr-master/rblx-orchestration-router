@@ -1565,6 +1565,43 @@ def check_config_names_complete(contract_text, task, root=ROOT):
     return errors
 
 
+CONFIG_OR_LITERAL_RE = re.compile(
+    r"\bConfig\.([A-Za-z_][A-Za-z0-9_]*)\s+or\s+"
+    r"(\"[^\"\n]*\"|'[^'\n]*'|-?\d[\w.]*|true\b|false\b|nil\b)"
+)
+
+
+def check_config_or_literals(files_dict):
+    """A Config name must not fall back to a literal: the value belongs in Config.
+
+    'Config.NAME or {}' and 'Config.NAME or otherValue' stay allowed (a table default and an
+    existing variable are not new values), and so does any other non-literal expression. A number,
+    string, boolean or nil fallback is an error that names the field, so the repair is mechanical:
+    declare NAME in Config and read it directly.
+    """
+    errors = []
+    for rel, text in sorted((files_dict or {}).items()):
+        if not rel.endswith(".luau"):
+            continue
+        stripped = strip_luau_comments_and_strings(text, keep_strings=True)
+        for lineno, line in enumerate(stripped.splitlines(), 1):
+            for m in CONFIG_OR_LITERAL_RE.finditer(line):
+                errors.append(
+                    f"config check: {rel}:{lineno}: Config.{m.group(1)} falls back to the literal "
+                    f"{m.group(2)}; declare {m.group(1)} in Config and read it directly"
+                )
+    return errors
+
+
+def scan_config_or_literals(root=ROOT):
+    """The same rule over every src/ file on disk, for the startup warning."""
+    files = {}
+    for rel in list_project_luau_files_in(root):
+        if rel.startswith("src/"):
+            files[rel] = read_text(root / rel)
+    return check_config_or_literals(files)
+
+
 def check_contract_modules_phased(tasks, phases, root=ROOT):
     """Check Modules table in base contract and every existing phase slice."""
     base_p = base_contract_path(root)
@@ -1905,8 +1942,9 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     )
     owner_task = next((t for t in tasks or () if t.get("id") == expected_owner), None)
     name_errs = check_config_names_complete(contract_text, owner_task, root=root)
-    if name_errs:
-        cfg_errs = cfg_errs + name_errs
+    or_errs = check_config_or_literals(files_dict)
+    if name_errs or or_errs:
+        cfg_errs = cfg_errs + name_errs + or_errs
         cfg_status = f"ERROR ({len(cfg_errs)})"
     slash_errs = check_child_name_slashes(files_dict)
     loader_warns = check_loader_init(files_dict)
@@ -3168,6 +3206,8 @@ def main():
         print(f"WARNING: Contract file(s) still contain TODO markers ({', '.join(todo_files)}). Workers will guess; fix first.")
     check_output_conflicts(tasks)
     warn_checkers()
+    for msg in scan_config_or_literals(ROOT):
+        log(f"WARNING: {msg}")
     parallel = args.parallel or cfg.get("router", {}).get("max_parallel", 3)
     context_warn_chars = int(cfg.get("context_warn_chars", DEFAULT_CONTEXT_WARN_CHARS))
 

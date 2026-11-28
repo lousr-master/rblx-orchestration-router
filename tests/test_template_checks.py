@@ -910,6 +910,41 @@ class TemplateChecksTests(unittest.TestCase):
         rep = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
         self.assertIn("Owner re-queued, dependents not re-verified: b -> a (on A)", rep)
 
+    # Item B1: a Config name may not fall back to a literal
+    def test_config_or_literal_ban_item_b1(self):
+        src = (
+            'local n = Config.ENEMY_MODELS_FOLDER_NAME or "EnemyModels"\n'
+            "local k = Config.SCORE_PER_KILL or 5\n"
+            "local d = Config.DEBUG or true\n"
+            "local z = Config.SPAWN_TAG or nil\n"
+            "local m = Config.MARGIN or -1\n"
+            "local ok1 = Config.STARTING_WEAPONS or {}\n"
+            "local ok2 = Config.MODE or defaultMode\n"
+            "local ok3 = Config.A or Config.B\n"
+            "local ok4 = Config.PLAIN\n"
+            "-- Config.COMMENTED or 5\n"
+        )
+        files = {"src/shared/EnemyFactory.luau": src}
+        errs = self.mod.check_config_or_literals(files)
+        self.assertEqual(len(errs), 5, errs)
+        self.assertTrue(errs[0].startswith(
+            "config check: src/shared/EnemyFactory.luau:1: Config.ENEMY_MODELS_FOLDER_NAME"), errs[0])
+        self.assertIn('"EnemyModels"', errs[0])
+        self.assertIn("declare ENEMY_MODELS_FOLDER_NAME in Config", errs[0])
+        joined = "\n".join(errs)
+        for name in ("SCORE_PER_KILL", "DEBUG", "SPAWN_TAG", "MARGIN"):
+            self.assertIn(f"Config.{name} falls back", joined)
+        self.assertNotIn("STARTING_WEAPONS", joined)
+        self.assertNotIn("COMMENTED", joined)
+        # The per-task checks fail the task that writes such a file, naming the field.
+        res = self.mod.run_template_checks(files, [], {})
+        self.assertTrue(any("Config.SCORE_PER_KILL" in e for e in res["errors"]), res["errors"])
+        # A file already on disk is reported by the startup scan.
+        (self.dir / "src" / "shared").mkdir(parents=True, exist_ok=True)
+        (self.dir / "src" / "shared" / "Bad.luau").write_text(src, encoding="utf-8", newline="")
+        hits = self.mod.scan_config_or_literals(self.dir)
+        self.assertTrue(any(h.startswith("config check: src/shared/Bad.luau:1: Config.") for h in hits), hits)
+
     # Item 17.2: Cross-task playtest error in src/client/ sets owner needs_review & feeds next run
     def test_cross_task_playtest_error_client_script_item17_2(self):
         (self.dir / "fake_pt.py").write_text(

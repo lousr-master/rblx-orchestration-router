@@ -24,3 +24,5 @@ TEMPLATE RULES (every task follows these)
 
 12\. Lint warnings fail the checks. When a UDim2 value only sets scale or only sets offset, write it with UDim2.fromScale or UDim2.fromOffset instead of UDim2.new.
 
+13\. Never give a Config name a literal fallback. `Config.NAME or {}` and `Config.NAME or otherValue` are fine; `Config.NAME or 5`, `or "text"`, `or true` and `or nil` fail the checks. Put the value in Config and read it directly, so a person changing the game edits Config only.
+
