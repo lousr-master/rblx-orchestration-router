@@ -2860,6 +2860,26 @@ def write_studio_handoff(tasks, results, run_dir):
     (run_dir / "studio_handoff.md").write_text("\n".join(lines), encoding="utf-8")
 
 
+def write_hydrogen_pack(root=ROOT):
+    """Rebuild pack/START_PACK.md for the Hydrogen chat. A failure here never fails the run."""
+    script = Path(root) / "make_pack.py"
+    if not script.exists():
+        log("make_pack.py: not found; the Hydrogen pack was not updated")
+        return False
+    try:
+        r = subprocess.run([sys.executable, str(script)], cwd=str(root), capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"make_pack.py: failed ({type(e).__name__}); the run is unaffected")
+        return False
+    if r.returncode != 0:
+        lines = [ln for ln in ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines() if ln.strip()]
+        reason = lines[-1][:160] if lines else "no output"
+        log(f"make_pack.py: failed (exit {r.returncode}): {reason}; the run is unaffected")
+        return False
+    return True
+
+
 def make_run_dir():
     base = datetime.now().strftime("%Y%m%d-%H%M%S")
     for n in range(1, 100):
@@ -3029,6 +3049,8 @@ def main():
                  force_build=args.force_build, tasks=tasks, state=state,
                  phase_runs=phase_runs, context_warn_chars=context_warn_chars, stop_reason=stop_reason)
     write_studio_handoff(tasks, results, run_dir)
+    if any(r.get("files_changed") for r in results):
+        write_hydrogen_pack()
     n_ok = sum(1 for r in results if r["status"] == "ok")
     rev = [r["id"] for r in results if r["status"] == "needs_review"]
     fld = [r["id"] for r in results if r["status"] == "failed"]

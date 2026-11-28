@@ -3,6 +3,7 @@
   "default_model": "coder-strong",
   "max_attempts": 3,
   "context_warn_chars": 60000,
+  "pack_warn_tokens": 300000,
   "phases": {
     "max_wait_minutes": 30
   },
