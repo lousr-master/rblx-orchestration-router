@@ -1758,7 +1758,10 @@ def config_number(root, rel, name):
         text = strip_luau_comments_and_strings(read_text(root / rel))
     except (OSError, UnicodeDecodeError):
         return None
-    m = re.search(rf"\b{re.escape(name)}\s*=\s*(-?\d+(?:\.\d+)?)\b", text)
+    m = re.search(
+        rf"\b{re.escape(name)}\s*(?::\s*[A-Za-z_][\w.]*\s*)?=\s*(-?\d+(?:\.\d+)?)\b",
+        text,
+    )
     return float(m.group(1)) if m else None
 
 

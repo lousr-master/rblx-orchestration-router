@@ -106,6 +106,12 @@ Workspace attributes, written only by WaveService: Wave (number, 0 before the fi
 The client effects folder Config.EFFECTS_FOLDER_NAME (phase 4) is for local effects. The server uses SERVER_FX_FOLDER_NAME. Do not mix them.
 The task config may add more names. No other task may use a Config name that is not in this list or defined by the task config. If a task needs a new shared name, the name is added to this list first.
 
+## Limits (measured: a row names the catalog, the measure and the limit)
+| Catalog | Measure | Limit |
+|---|---|---|
+| Weapons | extent:z | Config.WEAPON_MAX_LENGTH |
+A lookup table entry is measured on every part of look.parts: the model points along -Z, so its whole length is its extent on z. The limit is read from Config, never copied as a number here. A part rotated to anything other than a multiple of 90 degrees has no exact box, so the entry is reported instead of measured.
+
 ## Build script
 studio/build/WorldBuild.luau builds what is listed under "Physical parts" in SPEC.md: the lobby, one Model per arena entry, the WaveHud, and one Tool per weapon entry in ServerStorage.Weapons. A Tool is named by toolName and carries the same parts as WeaponModel.populate makes: part 1 is the Handle, every other part is welded to it, CanCollide is false on all parts, a hit part carries the attribute Config.ATTR_WEAPON_HIT, Tool.Grip comes from look.grip, and a Sweep tool gets a Trail named Config.WEAPON_TRAIL_NAME with two Attachments, Enabled false. Studio's execute_luau refuses require, so the build script cannot read the catalog: it holds a plain table copied exactly from the weapon entries in the context (id, toolName, variant, look, swing) and uses literal names, and the test world-weapon-models-valid fails when that copy has drifted. It builds only what is missing. The first line after the header is `local FORCE_REBUILD = false`; the pipeline replaces it with true for a forced rebuild. It never creates scripts. Last line: print('BUILD_OK').
 

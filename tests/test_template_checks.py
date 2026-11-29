@@ -971,7 +971,8 @@ class TemplateChecksTests(unittest.TestCase):
         self.assertIn("45", why)
         (self.dir / "src" / "shared" / "Config").mkdir(parents=True, exist_ok=True)
         (self.dir / "src" / "shared" / "Config" / "Combat.luau").write_text(
-            "local Combat = {}\nCombat.WEAPON_MAX_LENGTH = 8 -- EDIT: longest weapon, studs\n"
+            "local WEAPON_MAX_LENGTH: number = 8 -- EDIT: longest weapon, studs\n"
+            "local Combat = {}\nCombat.WEAPON_MAX_LENGTH = WEAPON_MAX_LENGTH\n"
             "return Combat\n", encoding="utf-8")
         (self.dir / "src" / "shared" / "Config" / "init.luau").write_text(
             "local Config = {}\nreturn Config\n", encoding="utf-8")
