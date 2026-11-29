@@ -549,19 +549,69 @@ def gather_supervisor_context(task, tasks_by_id, budget_chars=SUPERVISOR_CONTEXT
     return files, omitted
 
 
+FAILURE_KINDS = ("format", "check", "build", "playtest", "gap", "infra", "unknown")
+SUPERVISOR_SKIP_KINDS = frozenset({"format"})
+ESCALATE_ALWAYS = False
+
+
+class Failure(str):
+    """An error message that also carries the stage that produced it.
+
+    A str subclass, so joins, reports, logs and JSON keep working unchanged, while routing reads
+    .kind instead of parsing the text. Tag at the call site that knows the producer, never by
+    matching words: parse_response -> format, run_checks and template checks -> check,
+    studio_exec -> build, playtest -> playtest, router and transport -> infra.
+    """
+
+    kind = "unknown"
+
+    def __new__(cls, kind, text):
+        obj = super().__new__(cls, str(text))
+        obj.kind = kind
+        return obj
+
+
+def fail(kind, text):
+    return Failure(kind, text)
+
+
+def tag(kind, items):
+    """Mark a producer's error list with its kind, leaving already-tagged entries alone."""
+    return [i if isinstance(i, Failure) else fail(kind, i) for i in items or ()]
+
+
+def failure_kinds(items):
+    return [getattr(i, "kind", "unknown") for i in items or ()]
+
+
+def supervisor_skip_reason(items, wrote_files=False):
+    """Why a supervisor pass cannot help, or '' to escalate as before.
+
+    Only when the last attempt did write files, so the work exists on disk and was judged by the
+    checks, and everything left is a complaint about the reply's shape rather than its code. A
+    reply that returned nothing still escalates: the supervisor is the last chance there.
+    """
+    if not wrote_files:
+        return ""
+    kinds = set(failure_kinds(items))
+    if kinds and kinds <= SUPERVISOR_SKIP_KINDS:
+        return "every failure is " + ", ".join(sorted(kinds)) + "; there is no code to diagnose"
+    return ""
+
+
 def parse_response(text, allowed):
     files, problems = {}, []
     for m in FILE_RE.finditer(text):
         path = clean_path(m.group("path"))
         body = m.group("body")
         if path is None or path not in allowed:
-            problems.append(f"File '{m.group('path').strip()}' is not one of the required outputs; ignored.")
+            problems.append(fail("format", f"File '{m.group('path').strip()}' is not one of the required outputs; ignored."))
             continue
         body = re.sub(r"^```[a-zA-Z]*\n|\n```$", "", body.strip("\n")) + "\n"
         files[path] = body
     missing = [p for p in allowed if p not in files]
     if missing:
-        problems.append("Missing required file blocks: " + ", ".join(missing))
+        problems.append(fail("format", "Missing required file blocks: " + ", ".join(missing)))
     s = SUMMARY_RE.search(text)
     summary = s.group("body").strip() if s else "(no summary returned)"
     return files, summary, problems
@@ -2421,7 +2471,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
         set_phase(task["id"], "calling supervisor")
         res = router.complete("supervisor", messages)
     except RouterError as e:
-        result["errors"] = list(last_errors) + [f"Supervisor router: {e}"]
+        result["errors"] = list(last_errors) + [fail("infra", f"Supervisor router: {e}")]
         result["status"] = "needs_review"
         return result
 
@@ -2443,7 +2493,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
             dest.write_text(apply_generated_header(rel, body, task["id"], summary), encoding="utf-8")
         set_phase(task["id"], "supervisor checks")
         errs, notes = run_checks(list(files))
-        errors.extend(errs)
+        errors.extend(tag("check", errs))
         disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in files}
         if any(disk_files[rel] != before[rel] for rel in files):
             result["files_changed"] = True
@@ -2457,7 +2507,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
                 _, fb_err = check_force_rebuild_line(disk_files[exec_script])
                 if fb_err:
                     tc["errors"].append(f"build script check: {exec_script}: {fb_err}")
-        errors.extend(tc["errors"])
+        errors.extend(tag("check", tc["errors"]))
         result["header_check"] = tc["header_check"]
         result["config_check"] = tc["config_check"]
         result["literal_warnings"] = tc["literal_warnings"]
@@ -2476,7 +2526,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
         if outcome == "stop":
             return result
         if outcome:
-            errors.append(outcome)
+            errors.append(fail("build", outcome))
             stage_fail = "playtest_fail"
     if not errors and task.get("playtest"):
         log(f"[{task['id']}] supervisor running playtest...")
@@ -2486,12 +2536,13 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
         if outcome == "stop":
             return result
         if outcome:
-            errors.append(outcome)
+            errors.append(fail("playtest", outcome))
             stage_fail = "playtest_fail"
     if stats:
         stats.record_attempt(res.entry_key, res.model, res.latency_s, stage_fail or "pass_retry")
 
     result["errors"] = errors
+    result["failure_kinds"] = sorted(set(failure_kinds(errors)))
     if not errors:
         result["status"] = "ok"
         result["notes"].append("supervisor: resolved worker failure")
@@ -2634,14 +2685,14 @@ def run_fix_review(router, cfg, tasks, spec, contract, stats=None, run_dir=None,
                     )
                 touched = list(files)
                 errs, _ = run_checks(touched)
-                errors.extend(errs)
+                errors.extend(tag("check", errs))
                 disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in files}
                 if any(disk_files[rel] != before[rel] for rel in files):
                     files_changed = True
                 tc = run_template_checks(
                     disk_files, tasks, state or {}, owner_by_path=owner_by_path, log_label="fix-review"
                 )
-                errors.extend(tc["errors"])
+                errors.extend(tag("check", tc["errors"]))
             stage_fail = "format_fail" if problems else ("check_fail" if errors else None)
 
             infra_stop = False
@@ -2764,12 +2815,12 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                 result["attempts"] = attempt - 1
                 result["status"] = "paused"
                 result["pause_wait_s"] = e.min_wait_s
-                result["errors"] = [f"Router exhausted (cooling down; shortest wait {e.min_wait_s:.0f}s): {e}"]
+                result["errors"] = [fail("infra", f"Router exhausted (cooling down; shortest wait {e.min_wait_s:.0f}s): {e}")]
                 return result
-            result["errors"] = [f"Router: {e}"]
+            result["errors"] = [fail("infra", f"Router: {e}")]
             return result
         except RouterError as e:
-            result["errors"] = [f"Router: {e}"]
+            result["errors"] = [fail("infra", f"Router: {e}")]
             return result
         last_entry = res.entry_key
         result["served_by"].append(f"{res.entry_key} ({res.model}) on attempt {attempt}")
@@ -2789,7 +2840,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                 dest.write_text(apply_generated_header(rel, body, task["id"], summary), encoding="utf-8")
             log(f"[{task['id']}] checking {len(files)} file(s)...")
             errs, notes = run_checks(list(files))
-            errors.extend(errs)
+            errors.extend(tag("check", errs))
             disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in files}
             if any(disk_files[rel] != before[rel] for rel in files):
                 result["files_changed"] = True
@@ -2805,7 +2856,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                     _, fb_err = check_force_rebuild_line(disk_files[exec_script])
                     if fb_err:
                         tc["errors"].append(f"build script check: {exec_script}: {fb_err}")
-            errors.extend(tc["errors"])
+            errors.extend(tag("check", tc["errors"]))
             result["header_check"] = tc["header_check"]
             result["config_check"] = tc["config_check"]
             result["literal_warnings"] = tc["literal_warnings"]
@@ -2843,7 +2894,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                     stats.record_attempt(res.entry_key, res.model, res.latency_s, "playtest_fail")
                 return result
             if outcome:
-                errors.append(outcome)
+                errors.append(fail("build", outcome))
                 stage_fail = "playtest_fail"
         if not errors and task.get("playtest"):
             log(f"[{task['id']}] running playtest...")
@@ -2856,7 +2907,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                     stats.record_attempt(res.entry_key, res.model, res.latency_s, "playtest_fail")
                 return result
             if outcome:
-                errors.append(outcome)
+                errors.append(fail("playtest", outcome))
                 stage_fail = "playtest_fail"
         if stats:
             stats.record_attempt(
@@ -2882,6 +2933,14 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                          + cfg_hint
                          + (FORMAT_HINT if format_problem else "")})
 
+    result["failure_kinds"] = sorted(set(failure_kinds(result["errors"])))
+    skip = supervisor_skip_reason(result["errors"], wrote_files=bool(result.get("files")))
+    if skip and not ESCALATE_ALWAYS:
+        result["status"] = "needs_review"
+        result["supervisor_skipped"] = skip
+        result["notes"].append(f"supervisor skipped: {skip}")
+        log(f"[{task['id']}] supervisor skipped: {skip}")
+        return result
     has_supervisor = "supervisor" in router.pools or "supervisor" in router.entries
     if has_supervisor and target != "supervisor":
         return run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir, result,
@@ -2902,11 +2961,11 @@ def run_one(task, by_id, router, cfg, spec, contract, run_dir, stats=None, progr
                      force_build=force_build)
     except RouterError as e:
         r = {"id": task["id"], "target": target_of(task, cfg), "served_by": [], "attempts": 0,
-             "status": "failed", "files": [], "summary": "", "errors": [f"Router: {e}"], "notes": []}
+             "status": "failed", "files": [], "summary": "", "errors": [fail("infra", f"Router: {e}")], "notes": []}
     except Exception as e:
         r = {"id": task["id"], "target": target_of(task, cfg), "served_by": [], "attempts": 0,
              "status": "failed", "files": [], "summary": "",
-             "errors": [f"{type(e).__name__}: {e}", traceback.format_exc(limit=3)], "notes": []}
+             "errors": [fail("infra", f"{type(e).__name__}: {e}"), traceback.format_exc(limit=3)], "notes": []}
     if r.get("status") != "ok" and not r.get("blame"):
         blame = attribute_failure("\n".join(r.get("errors") or ()), tasks, task["id"])
         if blame:
@@ -3378,7 +3437,11 @@ def main():
     ap.add_argument("--from-phase", type=int, dest="from_phase", help="start at phase N")
     ap.add_argument("--checkpoint", action="store_true",
                     help="after each completed phase, git add src/ studio/ spec/ and commit 'phase N' locally")
+    ap.add_argument("--escalate-all", action="store_true",
+                    help="call the supervisor even for output-format failures (the old behaviour)")
     args = ap.parse_args()
+    global ESCALATE_ALWAYS
+    ESCALATE_ALWAYS = args.escalate_all
 
     load_env()
     cfg = read_json(CONFIG_PATH)
