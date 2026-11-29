@@ -584,6 +584,14 @@ def failure_kinds(items):
     return [getattr(i, "kind", "unknown") for i in items or ()]
 
 
+def note_failure_kinds(result, items):
+    """Keep every class of failure this task hit, so the report shows why it retried."""
+    seen = result.setdefault("failure_kinds_seen", [])
+    for k in failure_kinds(items):
+        if k not in seen:
+            seen.append(k)
+
+
 def supervisor_skip_reason(items, wrote_files=False):
     """Why a supervisor pass cannot help, or '' to escalate as before.
 
@@ -2570,6 +2578,7 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
 
     result["errors"] = errors
     result["failure_kinds"] = sorted(set(failure_kinds(errors)))
+    note_failure_kinds(result, errors)
     if not errors:
         result["status"] = "ok"
         result["notes"].append("supervisor: resolved worker failure")
@@ -2826,6 +2835,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
               "header_check": "not run", "config_check": "not run", "literal_warnings": [],
               "values_used_warnings": [], "loader_warnings": [], "playtest_log_warnings": [],
               "template_error_count": 0, "template_warning_count": 0, "files_changed": False,
+              "failure_kinds_seen": [],
               "context_chars": ctx_len}
     raw_dir = run_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -2956,6 +2966,7 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
         if not errors:
             result["status"] = "ok"
             return result
+        note_failure_kinds(result, errors)
         format_problem = any(e.startswith(("Missing required file blocks", "File '")) for e in errors)
         for idx, ln in enumerate(attempt_log_lines(errors[0])):
             log(f"[{task['id']}] attempt {attempt} failed: {ln}" if idx == 0
@@ -3282,6 +3293,13 @@ def write_report(results, run_dir, skipped, router,
             f"Long context (> {context_warn_chars} chars): "
             + ", ".join(f"{r['id']} ({r['context_chars']} chars)" for r in long_ctx)
         )
+    kinds_seen = {}
+    for r in results:
+        for k in r.get("failure_kinds_seen") or []:
+            kinds_seen[k] = kinds_seen.get(k, 0) + 1
+    if kinds_seen:
+        lines.append("Failure kinds this run: " + ", ".join(
+            f"{k} ({n} task(s))" for k, n in sorted(kinds_seen.items())))
     untested = find_tasks_without_test(tasks, root=ROOT)
     lines.append(f"Tasks without a test: {', '.join(untested) if untested else 'none'}")
     blamed = [r for r in results if r.get("blame")]
@@ -3321,6 +3339,8 @@ def write_report(results, run_dir, skipped, router,
                       f"- header check: {r.get('header_check', 'not run')}",
                       f"- config check: {r.get('config_check', 'not run')}",
                       f"- literal warnings: {len(lits)}"])
+        if r.get("failure_kinds_seen"):
+            lines.append(f"- failure kinds: {', '.join(r['failure_kinds_seen'])}")
         for lw in lits[:5]:
             lines.append(f"  - {lw}")
         for vw in vu_warns:
