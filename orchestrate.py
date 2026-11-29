@@ -599,7 +599,27 @@ def supervisor_skip_reason(items, wrote_files=False):
     return ""
 
 
-def parse_response(text, allowed):
+def subset_allowed(task):
+    """A partial reply may count only where declared tests prove the files it did not resend."""
+    return bool((task.get("playtest") or {}).get("tests"))
+
+
+def subset_problem(files, missing):
+    """The format complaint a subset reply cannot escape, or None.
+
+    A block left out is fine when the file is already on disk: the work exists and the checks and
+    playtest still see it. A block left out of a reply that also carries no files, or for a file
+    nobody has written yet, is still a format failure.
+    """
+    if not files:
+        return fail("format", "The reply contained no file blocks.")
+    absent = [p for p in missing if not (ROOT / p).exists()]
+    if absent:
+        return fail("format", "No block returned and not on disk: " + ", ".join(absent))
+    return None
+
+
+def parse_response(text, allowed, allow_subset=False):
     files, problems = {}, []
     for m in FILE_RE.finditer(text):
         path = clean_path(m.group("path"))
@@ -610,11 +630,11 @@ def parse_response(text, allowed):
         body = re.sub(r"^```[a-zA-Z]*\n|\n```$", "", body.strip("\n")) + "\n"
         files[path] = body
     missing = [p for p in allowed if p not in files]
-    if missing:
+    if missing and not allow_subset:
         problems.append(fail("format", "Missing required file blocks: " + ", ".join(missing)))
     s = SUMMARY_RE.search(text)
     summary = s.group("body").strip() if s else "(no summary returned)"
-    return files, summary, problems
+    return files, summary, problems, missing
 
 
 def parse_project_response(text):
@@ -2481,10 +2501,15 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
     result["notes"].extend(f"supervisor router: {n}" for n in res.notes)
     (raw_dir / f"{task['id']}.supervisor.txt").write_text(res.text, encoding="utf-8")
 
-    files, summary, problems = parse_response(res.text, allowed)
+    allow_subset = subset_allowed(task)
+    files, summary, problems, missing = parse_response(res.text, allowed, allow_subset=allow_subset)
     if summary and summary != "(no summary returned)":
         result["summary"] = summary
     errors = list(problems)
+    if allow_subset:
+        problem = subset_problem(files, missing)
+        if problem:
+            errors.append(problem)
     if files:
         before = {rel: (ROOT / rel).read_text(encoding="utf-8") if (ROOT / rel).exists() else None for rel in files}
         for rel, body in files.items():
@@ -2492,9 +2517,10 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(apply_generated_header(rel, body, task["id"], summary), encoding="utf-8")
         set_phase(task["id"], "supervisor checks")
-        errs, notes = run_checks(list(files))
+        check_paths = [p for p in allowed if (ROOT / p).exists()] if allow_subset else list(files)
+        errs, notes = run_checks(check_paths)
         errors.extend(tag("check", errs))
-        disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in files}
+        disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in check_paths}
         if any(disk_files[rel] != before[rel] for rel in files):
             result["files_changed"] = True
         tc = run_template_checks(
@@ -2518,7 +2544,8 @@ def run_supervisor_pass(task, tasks_by_id, router, cfg, spec, contract, raw_dir,
         result["notes"] = [n for n in result["notes"] if "router:" in n] + notes
         result["files"] = list(files)
 
-    stage_fail = "format_fail" if problems else ("check_fail" if errors else None)
+    stage_fail = ("format_fail" if "format" in failure_kinds(errors)
+                  else ("check_fail" if errors else None))
     if not errors and task.get("studio_exec"):
         log(f"[{task['id']}] supervisor running studio_exec...")
         set_phase(task["id"], "supervisor studio_exec")
@@ -2828,9 +2855,14 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
         reply = res.text
         log(f"[{task['id']}] attempt {attempt}/{max_attempts} <- {res.entry_key} ({res.model})")
         (raw_dir / f"{task['id']}.attempt{attempt}.txt").write_text(reply, encoding="utf-8")
-        files, summary, problems = parse_response(reply, allowed)
+        allow_subset = subset_allowed(task)
+        files, summary, problems, missing = parse_response(reply, allowed, allow_subset=allow_subset)
         result["summary"] = summary
         errors = list(problems)
+        if allow_subset:
+            problem = subset_problem(files, missing)
+            if problem:
+                errors.append(problem)
         curr_missing_cfg, cfg_defined_names = [], []
         if files:
             before = {rel: (ROOT / rel).read_text(encoding="utf-8") if (ROOT / rel).exists() else None for rel in files}
@@ -2838,10 +2870,11 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                 dest = ROOT / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(apply_generated_header(rel, body, task["id"], summary), encoding="utf-8")
-            log(f"[{task['id']}] checking {len(files)} file(s)...")
-            errs, notes = run_checks(list(files))
+            check_paths = [p for p in allowed if (ROOT / p).exists()] if allow_subset else list(files)
+            log(f"[{task['id']}] checking {len(check_paths)} file(s)...")
+            errs, notes = run_checks(check_paths)
             errors.extend(tag("check", errs))
-            disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in files}
+            disk_files = {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in check_paths}
             if any(disk_files[rel] != before[rel] for rel in files):
                 result["files_changed"] = True
             tc = run_template_checks(
@@ -2866,6 +2899,10 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
             result["template_warning_count"] = tc["warning_count"]
             result["notes"] = [n for n in result["notes"] if n.startswith("router:")] + notes
             result["files"] = list(files)
+            if allow_subset and missing:
+                result["accepted_subset"] = list(missing)
+                result["notes"].append("accepted a subset reply; every output on disk was checked")
+                log(f"[{task['id']}] reply omitted {', '.join(missing)}; checked the whole output set")
 
             repeated_cfg = [n for n in curr_missing_cfg if n in prev_missing_cfg]
             if not owns_cfg and repeated_cfg:
@@ -2883,7 +2920,8 @@ def run_task(task, tasks_by_id, router, cfg, spec, contract, run_dir, stats=None
                 return result
         prev_missing_cfg = set(curr_missing_cfg)
 
-        stage_fail = "format_fail" if problems else ("check_fail" if errors else None)
+        stage_fail = ("format_fail" if "format" in failure_kinds(errors)
+                      else ("check_fail" if errors else None))
         if not errors and task.get("studio_exec"):
             log(f"[{task['id']}] running studio_exec...")
             outcome = exec_step(task, cfg, raw_dir, attempt, result, force_build=force_build)

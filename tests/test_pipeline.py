@@ -233,15 +233,16 @@ class PipelineTests(unittest.TestCase):
         }
         for name, text in variants.items():
             with self.subTest(name):
-                files, summary, problems = mod.parse_response(text, allowed)
+                files, summary, problems, _missing = mod.parse_response(text, allowed)
                 self.assertEqual(problems, [])
                 self.assertEqual(list(files), allowed)
                 self.assertTrue(files[allowed[0]].startswith("--!strict"))
                 self.assertEqual(summary, "ok")
-        files, _, problems = mod.parse_response("no file blocks here", allowed)
+        files, _, problems, _missing = mod.parse_response("no file blocks here", allowed)
         self.assertEqual(files, {})
         self.assertTrue(problems)
-        files, _, problems = mod.parse_response("=== FILE: src/other.luau ===\nx\n=== END FILE ===", allowed)
+        files, _, problems, _missing = mod.parse_response("=== FILE: src/other.luau ===\nx\n=== END FILE ===",
+                                                          allowed)
         self.assertEqual(files, {})
         self.assertEqual(len(problems), 2)
 
@@ -502,6 +503,39 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(self.state()["t1"], "needs_review")
         self.assertEqual(self.mock.calls["sup"], 1)
+
+    ONE_FILE_REPLY = (
+        "=== FILE: src/shared/t1.luau ===\n--!strict\n--[[\n"
+        "FILE: src/shared/t1.luau\nOWNER TASK: t1\nKIND: core\nPURPOSE: Fixed half.\n"
+        "USES: none\nVALUES USED: none\nHOW TO CHANGE: Edit.\nHOW TO ADD: none\n]]\n"
+        "return { fixed = true }\n=== END FILE ===\n"
+        "=== SUMMARY ===\nfixed the code file only\n=== END SUMMARY ==="
+    )
+
+    def test_partial_reply_is_accepted_when_the_playtest_proves_the_rest(self):
+        self.write(self.playtest_cfg(), [self.playtest_task()])
+        self.write_fake_playtest([
+            "12:00:01.100  PIPELINE_FAIL: works: score was 0  -  Server - t1.server:20\nPIPELINE_DONE\n",
+            "12:00:09.500  PIPELINE_PASS: works  -  Server - t1.server:18\nPIPELINE_DONE\n"])
+        self.mock.script("a", ok(), ok(text=self.ONE_FILE_REPLY))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.state()["t1"], "ok")
+        self.assertEqual(self.mock.calls["a"], 2)
+        self.assertEqual(self.mock.calls.get("sup", 0), 0)
+        self.assertIn("fixed = true", (self.dir / "src" / "shared" / "t1.luau").read_text(encoding="utf-8"))
+        self.assertIn("return {}",
+                      (self.dir / "src" / "server" / "tests" / "t1.server.luau").read_text(encoding="utf-8"))
+
+    def test_a_reply_that_never_wrote_a_file_still_fails(self):
+        self.write(self.playtest_cfg(), [self.playtest_task()])
+        self.write_fake_playtest(["PIPELINE_PASS: works\nPIPELINE_DONE\n"])
+        self.mock.default("a", ok(text=self.ONE_FILE_REPLY))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.state()["t1"], "needs_review")
+        self.assertFalse((self.dir / "src" / "server" / "tests" / "t1.server.luau").exists())
+        self.assertEqual(self.mock.calls.get("sup", 0), 0)
 
     def test_review_writes_review_md(self):
         cfg = self.cfg()

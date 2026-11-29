@@ -24,9 +24,26 @@ class FailureKindTests(unittest.TestCase):
         self.assertEqual(out, ["a", "Studio build NOT run.", ""])
 
     def test_parse_response_marks_missing_blocks_as_format(self):
-        _files, _summary, problems = orch.parse_response("no blocks here", ["src/a.luau"])
+        _files, _summary, problems, missing = orch.parse_response("no blocks here", ["src/a.luau"])
         self.assertEqual(orch.failure_kinds(problems), ["format"])
         self.assertIn("Missing required file blocks", problems[0])
+        self.assertEqual(missing, ["src/a.luau"])
+
+    def test_parse_response_can_defer_missing_blocks_to_the_caller(self):
+        _files, _summary, problems, missing = orch.parse_response(
+            "no blocks here", ["src/a.luau", "src/b.luau"], allow_subset=True)
+        self.assertEqual(problems, [])
+        self.assertEqual(missing, ["src/a.luau", "src/b.luau"])
+
+    def test_subset_problem_needs_one_file_and_the_rest_on_disk(self):
+        self.assertIn("no file blocks", orch.subset_problem({}, ["src/a.luau"]))
+        self.assertIn("not on disk", orch.subset_problem({"src/a.luau": "x"}, ["src/nope.luau"]))
+        self.assertIsNone(orch.subset_problem({"src/a.luau": "x"}, ["orchestrate.py"]))
+
+    def test_subset_is_only_allowed_for_a_task_with_declared_tests(self):
+        self.assertTrue(orch.subset_allowed({"playtest": {"tests": ["works"]}}))
+        self.assertFalse(orch.subset_allowed({"playtest": {}}))
+        self.assertFalse(orch.subset_allowed({}))
 
     def test_supervisor_is_skipped_only_for_format_alone(self):
         fmt = orch.fail("format", "Missing required file blocks: src/a.luau")
