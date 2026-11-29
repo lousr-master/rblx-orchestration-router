@@ -3300,6 +3300,8 @@ def write_report(results, run_dir, skipped, router,
     if kinds_seen:
         lines.append("Failure kinds this run: " + ", ".join(
             f"{k} ({n} task(s))" for k, n in sorted(kinds_seen.items())))
+    else:
+        lines.append("Failure kinds this run: none (no attempt failed)")
     untested = find_tasks_without_test(tasks, root=ROOT)
     lines.append(f"Tasks without a test: {', '.join(untested) if untested else 'none'}")
     blamed = [r for r in results if r.get("blame")]
