@@ -2432,6 +2432,45 @@ def generate_guides(root=ROOT, tasks=None, timestamp=None):
         purpose = hdr["PURPOSE"].replace("|", "\\|")
         map_lines.append(f"| {rel} | {hdr['KIND']} | {hdr['OWNER TASK']} | {purpose} |")
 
+    # Folders: one owner and one set of modules per directory, plus what its files reach.
+    folders = {}
+    for rel, hdr in valid:
+        if rel.startswith("src/"):
+            folders.setdefault(rel.rsplit("/", 1)[0], []).append((rel, hdr))
+    # What counts as a module name: a child of Shared or of Shared.Catalog. Services, script
+    # folders and a chain's middle segments ("Server", "Modules", "PlayerGui") are noise.
+    known_modules = set()
+    for base in ("src/shared", "src/shared/Catalog"):
+        p = root / base
+        if p.is_dir():
+            known_modules |= {c.name.replace(".luau", "") for c in p.iterdir()}
+    known_modules.discard("init")
+    map_lines += [
+        "",
+        "## Folders",
+        "",
+        "| Folder | Owner Task | Modules | Requires |",
+        "| --- | --- | --- | --- |",
+    ]
+    for parent in sorted(folders):
+        members = folders[parent]
+        owners = {h["OWNER TASK"] for _, h in members}
+        mods = [rel.rsplit("/", 1)[-1].replace(".luau", "") for rel, _ in members]
+        deps = set()
+        for rel, _ in members:
+            try:
+                text = (root / rel).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            found = re.findall(r'WaitForChild\("([A-Za-z0-9_]+)"\)', text)
+            deps |= {m for m in found if m in known_modules}
+        map_lines.append(
+            f"| {parent} | {', '.join(sorted(owners))} | {', '.join(sorted(mods))} "
+            f"| {', '.join(sorted(deps)) or 'none'} |"
+        )
+    map_lines.append("")
+    map_lines.append("Requires lists the names a file in the folder reaches with WaitForChild, catalog children included.")
+
     fields, _, _ = load_config_fields(root)
     used_by = {}
     for rel, hdr in valid:
