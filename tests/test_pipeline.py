@@ -49,6 +49,16 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("[t2] SKIPPED (blocked by failed dep: t1) [2/2]", r.stdout)
         self.assertIn("Summary: 0/2 ok, 1 needs_review (t1), 0 failed, 1 skipped (t2)", r.stdout)
 
+    def test_force_runs_dependents_of_a_failed_task(self):
+        # --force means "run every selected task". A failed dependency is still recorded, but
+        # skipping its dependents hides the very files that may be blocking the failing task.
+        self.write(self.cfg(), [self.task("t1"), self.task("t2", ["t1"])])
+        self.mock.default("a", ok(text="no file blocks"))
+        r = self.run_orch("--force", "--parallel", "1")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertNotIn("SKIPPED", r.stdout)
+        self.assertIn("t2", self.state())
+
     def setUp(self):
         self.mock.scripts.clear()
         self.mock.defaults.clear()
@@ -306,6 +316,34 @@ class PipelineTests(unittest.TestCase):
         report = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
         self.assertIn("playtest: pass", report)
         self.assertIn("attempts: 2", report)
+
+    def test_another_tasks_log_error_does_not_skip_its_dependents(self):
+        # Real case: catalog-enemies' playtest logged a yield in variants-weapon's file, so the
+        # owner was marked failed before it ever ran and its dependents were skipped for the rest
+        # of a forced run. A selected owner is judged by its own run, not by someone else's log.
+        tasks = [self.playtest_task("m", tests=("m-ok",)),
+                 self.playtest_task("o", tests=("o-ok",)),
+                 self.playtest_task("d", tests=("d-ok",))]
+        tasks[2]["depends_on"] = ["o"]
+        (self.dir / "fake_playtest.py").write_text(
+            "import os, sys\n"
+            "tid = os.environ['PIPELINE_TASK_ID']\n"
+            "pass_names = {'m': 'm-ok', 'o': 'o-ok', 'd': 'd-ok'}\n"
+            "if tid == 'm':\n"
+            "    sys.stdout.write(\"12:00:00.100  Infinite yield possible on 'ReplicatedStorage.Shared:WaitForChild(\\\"o\\\")'\\n\")\n"
+            "    sys.stdout.write(\"12:00:00.101  Stack Begin\\n\")\n"
+            "    sys.stdout.write(\"12:00:00.102  Script 'ReplicatedStorage.Shared.o', Line 14\\n\")\n"
+            "    sys.stdout.write(\"12:00:00.103  Stack End\\n\")\n"
+            "sys.stdout.write('12:00:09.900  PIPELINE_PASS: ' + pass_names[tid] + '\\n')\n"
+            "sys.stdout.write('12:00:09.999  PIPELINE_DONE\\n')\n",
+            encoding="utf-8")
+        self.write(self.playtest_cfg(), tasks)
+        r = self.run_orch("--force", "--parallel", "1")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        st = self.state()
+        self.assertEqual({k: st.get(k) for k in ("m", "o", "d")},
+                         {"m": "ok", "o": "ok", "d": "ok"})
+        self.assertNotIn("SKIPPED", r.stdout)
 
     def test_playtest_that_keeps_failing_stops_after_the_round_limit(self):
         self.write(self.playtest_cfg(), [self.playtest_task(), self.task("t2", ["t1"])])

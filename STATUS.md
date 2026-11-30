@@ -57,6 +57,8 @@ As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 
 - `src/shared` regrouping (no renames, no merged modules): `SwingPose`, `WeaponRig` and `WeaponModel` move to `src/shared/Weapon/`, `EnemyFactory` to `src/shared/Enemy/`, `WorldFx` to `src/shared/fx/`; `Catalog/`, `Config/`, `EnemyVariants/` and `WeaponVariants/` stay as they are, and `Weapon/` deliberately keeps two owner tasks (`swing-core`, `weapon-model`). Only the require chain and five paths changed. After the next full rerun the five old files at the `shared/` root are stale and should be deleted by hand; the pipeline never prunes an old output.
 
+- A forced run used to leave tasks unrun: `run_all` added the *owner* of another task's playtest-log error (a stale `WaitForChild` in `WeaponVariants/Sweep`, say) to the skip set, and `run_phases` re-entered it with a filtered remainder, so the dependents of a failing task were skipped even though `--force` had selected them. Now `--force` never skips a selected task, and only an owner that is *not* selected in this run joins the skip set; the `needs_review` mark and the evidence in `_playtest_errors` are unchanged.
+
 ## Known weak spots
 - NVIDIA NIM free accounts may have credit limits (`HTTP 402`), occasional timeouts/HTTP errors, and lagged Gemini on spatial/config tasks.
 - Automated tests verify logic, not visual feel (Sword `Grip` alignment, enemy rig look, and sparse `Config.luau` still show in manual Play).

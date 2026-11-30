@@ -3193,7 +3193,7 @@ def requeue_owner(result, results, running_ids, requeued, retried):
 
 
 def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parallel, stats=None,
-            template_rules="", tasks=(), force_build=False):
+            template_rules="", tasks=(), force_build=False, force_all=False):
     t_run = time.monotonic()
     selected_ids = {t["id"] for t in selected}
     failed = {
@@ -3217,7 +3217,7 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
                     while changed:
                         changed = False
                         for t in list(remaining):
-                            if any(d in failed for d in t.get("depends_on", [])):
+                            if not force_all and any(d in failed for d in t.get("depends_on", [])):
                                 bad = next(d for d in t.get("depends_on", []) if d in failed)
                                 remaining.remove(t)
                                 skipped.append(t["id"])
@@ -3259,13 +3259,17 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
                         if r.get("studio_stop"):
                             stop_reason = "studio"
                         for oid, err_lines in (r.get("other_task_log_errors") or {}).items():
-                            state[oid] = "needs_review"
                             pe = state.setdefault("_playtest_errors", {})
                             cur = pe.setdefault(oid, [])
                             for ln in err_lines:
                                 if ln not in cur:
                                     cur.append(ln)
-                            failed.add(oid)
+                            state[oid] = "needs_review"
+                            if oid not in selected_ids:
+                                # A selected owner is judged by its own run; adding it to the
+                                # failed set here would skip its dependents before it runs,
+                                # which is how a forced run used to leave 12 tasks unrun.
+                                failed.add(oid)
                             if oid in results:
                                 results[oid]["status"] = "needs_review"
                                 results[oid]["errors"].extend(err_lines)
@@ -3323,7 +3327,8 @@ def git_checkpoint(phase_id, root=ROOT):
 
 
 def run_phases(phases, selected, by_id, state, router, cfg, spec, run_dir, parallel, stats=None,
-               template_rules="", tasks=(), force_build=False, checkpoint=False, root=ROOT, sleep_fn=time.sleep):
+               template_rules="", tasks=(), force_build=False, checkpoint=False, root=ROOT, sleep_fn=time.sleep,
+               force_all=False):
     """Run selected tasks phase by phase, waiting on cooldowns up to phases.max_wait_minutes or stopping cleanly."""
     t_all = time.monotonic()
     max_wait_s = float((cfg.get("phases") or {}).get("max_wait_minutes", DEFAULT_PHASES_MAX_WAIT_MINUTES)) * 60.0
@@ -3351,6 +3356,7 @@ def run_phases(phases, selected, by_id, state, router, cfg, spec, run_dir, paral
             ordered, skipped, _, ph_stop, min_wait = run_all(
                 remaining_ph, by_id, state, router, cfg, spec, contract, run_dir, parallel,
                 stats=stats, template_rules=template_rules, tasks=tasks, force_build=force_build,
+                force_all=force_all,
             )
             for r in ordered:
                 ph_results_by_id[r["id"]] = r
@@ -3774,6 +3780,7 @@ def main():
         selected_phases, selected, by_id, state, router, cfg, spec, run_dir, parallel,
         stats=stats, template_rules=template_rules, tasks=tasks,
         force_build=args.force_build, checkpoint=args.checkpoint, root=ROOT,
+        force_all=args.force,
     )
     write_report(results, run_dir, skipped, router,
                  contract_status=c_status, contract_errors=c_errs, contract_warnings=c_warns,
