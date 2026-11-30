@@ -51,6 +51,10 @@ As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 - `spec/contract/base.md` carries one `## Limits` row, `| Weapons | extent:z | Config.WEAPON_MAX_LENGTH |`, so every catalog weapon is measured in Python before a playtest spends Studio time; `catalog-weapons` was re-run and Whirl now spans 6.9 studs (rule 15).
 - Hit-box generosity is one uniform ratio (`Config.HITBOX_INFLATE`, 0.15 by default): simpler than per-part padding and it keeps each box a scaled copy of a part you can see. `Config.WEAPON_MAX_LENGTH` limits the visible model only. `WorldBuild.luau`'s copied weapon tables are hand-editable and are deliberately never compared to the catalog.
 
+- Shooter fired but did no damage: `Argument 1 missing or nil` at `Shoot:103` was `TakeDamage(nil)`, because `Catalog/Enemies/Shooter.luau` named the field `projectileDamage` while `Shoot` reads `params.damage`. `base.md` now names params by one rule (unprefixed when the concept exists once, prefixed only for lunge/projectile sets), `Shoot` reads `params.lifetime`, and `WaveService` validates an entry before spawning it.
+- New blocking check `check_variant_params`: each catalog entry's `params` table is cross-checked against the variant module that reads it, so a key `validate` requires and the entry lacks fails its task and a declared key nobody reads warns. On today's tree it reports exactly the Shooter bug and nothing else.
+- `docs/MAP.md` gained a `## Folders` table (owner task, modules and require names per directory); it makes visible that `src/shared`'s root holds five modules from three tasks, which is what regrouping into `Weapon/` and `Enemy/` is meant to end.
+
 ## Known weak spots
 - NVIDIA NIM free accounts may have credit limits (`HTTP 402`), occasional timeouts/HTTP errors, and lagged Gemini on spatial/config tasks.
 - Automated tests verify logic, not visual feel (Sword `Grip` alignment, enemy rig look, and sparse `Config.luau` still show in manual Play).
