@@ -141,6 +141,18 @@ class VariantParamTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("params.damage", errors[0])
 
+    def test_unrelated_task_does_not_judge_catalog_data(self):
+        self.place_variants()
+        self.write(
+            "src/shared/Catalog/Enemies/Shooter.luau",
+            entry("Shoot", {"range": 1, "projectileDamage": 1}),
+        )
+        errors, warns = orchestrate.check_variant_params(
+            {"src/shared/Config/Wave.luau": "return {}"}, root=self.root
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(warns, [])
+
     def test_entry_without_a_variant_module_is_only_a_warning(self):
         self.place_variants()
         self.write("src/shared/Catalog/Enemies/Hauler.luau", entry("Chase", {"range": 1}))

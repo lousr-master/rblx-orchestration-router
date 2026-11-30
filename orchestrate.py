@@ -2296,6 +2296,10 @@ def check_variant_params(files_dict, root=ROOT):
         ("src/shared/Catalog/Enemies", "src/shared/EnemyVariants"),
         ("src/shared/Catalog/Weapons", "src/shared/WeaponVariants"),
     )
+    own = [clean_path(p) or p for p in (files_dict or {})]
+    if own and not any(o.startswith(d + "/") for o in own for fam in families for d in fam):
+        return [], []  # this task writes no catalog entry and no variant, so it is not its data to judge
+
     texts = {}
     for cat_dir, var_dir in families:
         for base in (cat_dir, var_dir):
