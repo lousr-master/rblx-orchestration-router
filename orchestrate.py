@@ -2251,6 +2251,97 @@ def find_tasks_without_test(tasks, root=ROOT):
     return listed
 
 
+PARAM_OPTIONAL = {"slam"}  # CONTRACT: a Sweep slam is optional, so no entry has to declare it
+
+
+def _params_table_keys(text):
+    m = re.search(r"\bparams\s*=\s*\{", text)
+    if not m:
+        return None
+    depth, i, start = 1, m.end(), m.end()
+    while i < len(text) and depth:
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+        i += 1
+    block = text[start:i - 1] if depth == 0 else text[start:]
+    keys = []
+    for line in block.splitlines():
+        km = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if km:
+            keys.append(km.group(1))
+    return keys
+
+
+def _validate_required_keys(text):
+    m = re.search(r"function\s+[A-Za-z_][A-Za-z0-9_]*\.validate\s*\(", text)
+    if not m:
+        return set()
+    end = re.search(r"\nend\b", text[m.end():])
+    body = text[m.end(): m.end() + end.start()] if end else text[m.end():]
+    return set(re.findall(r"(?:entry\.params|data\.params|params|p)\.([A-Za-z_][A-Za-z0-9_]*)", body))
+
+
+def check_variant_params(files_dict, root=ROOT):
+    """Cross-check each catalog entry's params table against the variant module that reads it.
+
+    A per-file check cannot see this: the Shooter entry named its damage projectileDamage
+    while Shoot reads params.damage, so the shot threw at TakeDamage and did no damage.
+    Keys a variant's validate reads are errors when the entry lacks them; a declared key
+    the variant never reads is a warning (a dead knob, not a crash).
+    """
+    root = Path(root)
+    families = (
+        ("src/shared/Catalog/Enemies", "src/shared/EnemyVariants"),
+        ("src/shared/Catalog/Weapons", "src/shared/WeaponVariants"),
+    )
+    texts = {}
+    for cat_dir, var_dir in families:
+        for base in (cat_dir, var_dir):
+            p = root / base
+            if not p.is_dir():
+                continue
+            for f in sorted(p.rglob("*.luau")):
+                rel = f.relative_to(root).as_posix()
+                try:
+                    texts[rel] = f.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+    for rel, text in (files_dict or {}).items():
+        norm = clean_path(rel) or rel
+        if any(norm.startswith(d + "/") for fam in families for d in fam):
+            texts[norm] = text
+
+    errors, warns = [], []
+    for cat_dir, var_dir in families:
+        for rel, text in sorted(texts.items()):
+            if not rel.startswith(cat_dir + "/") or rel.rsplit("/", 1)[-1] == "init.luau":
+                continue
+            vm = re.search(r'variant\s*=\s*"([A-Za-z0-9_]+)"', text)
+            declared = _params_table_keys(text)
+            if not vm or declared is None:
+                continue
+            variant = vm.group(1)
+            vpath = f"{var_dir}/{variant}.luau"
+            vtext = texts.get(vpath)
+            if vtext is None:
+                warns.append(f"{rel}: variant '{variant}' has no module at {vpath}; params not checked")
+                continue
+            required = _validate_required_keys(vtext) - PARAM_OPTIONAL
+            reads = set(re.findall(r"params\.([A-Za-z_][A-Za-z0-9_]*)", vtext))
+            have = set(declared)
+            for k in sorted(required - have):
+                errors.append(
+                    f"{rel}: params.{k} is required by {variant}.validate but missing from the entry"
+                )
+            for k in sorted(have - reads - required):
+                warns.append(f"{rel}: params.{k} is declared but {variant} never reads it")
+            for k in sorted(reads - have - PARAM_OPTIONAL):
+                warns.append(f"{rel}: params.{k} is read by {variant} but not declared (nil at runtime)")
+    return errors, warns
+
+
 def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owner=None, owner_by_path=None,
                         root=ROOT, log_label=None, contract_text=""):
     cfg_status, cfg_errs, cfg_missing, cfg_defined = analyze_config_references(
@@ -2260,8 +2351,9 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     name_errs = check_config_names_complete(contract_text, owner_task, root=root)
     or_errs = check_config_or_literals(files_dict)
     lim_errs, lim_warns = check_catalog_limits(files_dict, contract_text, root=root)
-    if name_errs or or_errs or lim_errs:
-        cfg_errs = cfg_errs + name_errs + or_errs + lim_errs
+    param_errs, param_warns = check_variant_params(files_dict, root=root)
+    if name_errs or or_errs or lim_errs or param_errs:
+        cfg_errs = cfg_errs + name_errs + or_errs + lim_errs + param_errs
         cfg_status = f"ERROR ({len(cfg_errs)})"
     slash_errs = check_child_name_slashes(files_dict)
     loader_warns = check_loader_init(files_dict)
@@ -2284,7 +2376,7 @@ def run_template_checks(files_dict, tasks, state, state_lock=None, expected_owne
     else:
         header_status = "pass"
     all_errs = cfg_errs + slash_errs
-    all_warns = lit_warnings + loader_warns + lim_warns
+    all_warns = lit_warnings + loader_warns + lim_warns + param_warns
     return {
         "headers": headers,
         "header_check": header_status,
