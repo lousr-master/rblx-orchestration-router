@@ -55,6 +55,8 @@ As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 - New blocking check `check_variant_params`: each catalog entry's `params` table is cross-checked against the variant module that reads it, so a key `validate` requires and the entry lacks fails its task and a declared key nobody reads warns. On today's tree it reports exactly the Shooter bug and nothing else.
 - `docs/MAP.md` gained a `## Folders` table (owner task, modules and require names per directory); it makes visible that `src/shared`'s root holds five modules from three tasks, which is what regrouping into `Weapon/` and `Enemy/` is meant to end.
 
+- `src/shared` regrouping (no renames, no merged modules): `SwingPose`, `WeaponRig` and `WeaponModel` move to `src/shared/Weapon/`, `EnemyFactory` to `src/shared/Enemy/`, `WorldFx` to `src/shared/fx/`; `Catalog/`, `Config/`, `EnemyVariants/` and `WeaponVariants/` stay as they are, and `Weapon/` deliberately keeps two owner tasks (`swing-core`, `weapon-model`). Only the require chain and five paths changed. After the next full rerun the five old files at the `shared/` root are stale and should be deleted by hand; the pipeline never prunes an old output.
+
 ## Known weak spots
 - NVIDIA NIM free accounts may have credit limits (`HTTP 402`), occasional timeouts/HTTP errors, and lagged Gemini on spatial/config tasks.
 - Automated tests verify logic, not visual feel (Sword `Grip` alignment, enemy rig look, and sparse `Config.luau` still show in manual Play).

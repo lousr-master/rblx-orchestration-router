@@ -5,6 +5,7 @@ Names and interfaces only. A name that is not listed here is chosen once by the 
 - src/shared -> ReplicatedStorage.Shared (modules). A folder with init.luau becomes one module; the other files in it are its children.
 - src/server/*.server.luau -> Scripts. src/server/tests/*.server.luau -> test scripts. src/client/*.client.luau -> LocalScripts.
 - studio/build/*.luau -> not synced. Build scripts, run in Studio Edit mode.
+- Related modules sit in a folder that has no init.luau and is therefore a plain Folder, not a module: src/shared/Weapon (SwingPose, WeaponRig, WeaponModel), src/shared/Enemy (EnemyFactory), src/shared/fx (WorldFx). Require a child of such a folder with a chain.
 
 ## How to require (exact; Rojo makes a folder that has init.luau into one module with that folder's name)
 ```
@@ -15,11 +16,11 @@ local WeaponCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Weapo
 local WaveCatalog = require(Shared:WaitForChild("Catalog"):WaitForChild("Waves"))
 local EnemyVariants = require(Shared:WaitForChild("EnemyVariants"))
 local WeaponVariants = require(Shared:WaitForChild("WeaponVariants"))
-local SwingPose = require(Shared:WaitForChild("SwingPose"))
-local WeaponRig = require(Shared:WaitForChild("WeaponRig"))
-local WeaponModel = require(Shared:WaitForChild("WeaponModel"))
-local WorldFx = require(Shared:WaitForChild("WorldFx"))
-local EnemyFactory = require(Shared:WaitForChild("EnemyFactory"))
+local SwingPose = require(Shared:WaitForChild("Weapon"):WaitForChild("SwingPose"))
+local WeaponRig = require(Shared:WaitForChild("Weapon"):WaitForChild("WeaponRig"))
+local WeaponModel = require(Shared:WaitForChild("Weapon"):WaitForChild("WeaponModel"))
+local WorldFx = require(Shared:WaitForChild("fx"):WaitForChild("WorldFx"))
+local EnemyFactory = require(Shared:WaitForChild("Enemy"):WaitForChild("EnemyFactory"))
 ```
 Use these forms. Never write a path with slashes in WaitForChild. Never require an entry or a Config file directly; use the loader or the index. WeaponRig, WeaponModel, WorldFx and every weapon variant are for server code only: never require them from a client script.
 
@@ -47,11 +48,11 @@ Use these forms. Never write a path with slashes in WaitForChild. Never require 
 | Shoot | src/shared/EnemyVariants/Shoot.luau | Enemy behavior: stand and shoot |
 | WeaponVariants | src/shared/WeaponVariants/init.luau | Registry. WeaponVariants.get(id) finds a weapon variant by file name. |
 | Sweep | src/shared/WeaponVariants/Sweep.luau | Weapon attack: swing, optional slam |
-| SwingPose | src/shared/SwingPose.luau | Pure functions on a weapon table: pose, shoulder, hit boxes, reach, validate |
-| WeaponRig | src/shared/WeaponRig.luau | Moves a held weapon by a weld during a swing |
-| WeaponModel | src/shared/WeaponModel.luau | Builds weapon parts from look |
-| WorldFx | src/shared/WorldFx.luau | Server-made effects: ring, flash, arc, spark |
-| EnemyFactory | src/shared/EnemyFactory.luau | EnemyFactory.create(entry, wave): Model |
+| SwingPose | src/shared/Weapon/SwingPose.luau | Pure functions on a weapon table: pose, shoulder, hit boxes, reach, validate |
+| WeaponRig | src/shared/Weapon/WeaponRig.luau | Moves a held weapon by a weld during a swing |
+| WeaponModel | src/shared/Weapon/WeaponModel.luau | Builds weapon parts from look |
+| WorldFx | src/shared/fx/WorldFx.luau | Server-made effects: ring, flash, arc, spark |
+| EnemyFactory | src/shared/Enemy/EnemyFactory.luau | EnemyFactory.create(entry, wave): Model |
 | CombatFeedback | src/client/CombatFeedback.client.luau | LocalScript. Shows the hit flash and the hitmarker. |
 
 ## Catalog interface (all three loaders)

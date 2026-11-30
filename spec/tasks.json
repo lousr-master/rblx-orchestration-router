@@ -93,10 +93,10 @@
       "id": "swing-core",
       "title": "Swing pose, weapon rig and their test",
       "model": "coder-strong",
-      "description": "Write src/shared/SwingPose.luau, src/shared/WeaponRig.luau and src/server/tests/SwingCoreTest.server.luau as CONTRACT describes (sections: Conventions, the SwingPose and WeaponRig parts of Weapon modules). WeaponRig changes joints and a weld; it must restore everything in finish() and on every cleanup event, and it must not use the Players service. Header KIND core. Tests: swing-pose-interpolates (a made-up entry with 3 keyframes: the pose at t 0, 0.5 and 1 is correct), swing-validate-rejects-bad-entry (keyframes not rising, a 150 degree step, duration above cooldown), swing-reach-matches-hit-parts (reach of a made-up entry with one hit part of known size is correct within 0.5 stud), rig-restores-grip (use the test player's character and a dummy Tool with a Handle: begin, setT 0.5, finish; RightGrip is enabled again, the weld is gone, the Trail is off). Destroy everything the test makes. Follow the marker rules in CONTRACT.",
+      "description": "Write src/shared/Weapon/SwingPose.luau, src/shared/Weapon/WeaponRig.luau and src/server/tests/SwingCoreTest.server.luau as CONTRACT describes (sections: Conventions, the SwingPose and WeaponRig parts of Weapon modules). WeaponRig changes joints and a weld; it must restore everything in finish() and on every cleanup event, and it must not use the Players service. Header KIND core. Tests: swing-pose-interpolates (a made-up entry with 3 keyframes: the pose at t 0, 0.5 and 1 is correct), swing-validate-rejects-bad-entry (keyframes not rising, a 150 degree step, duration above cooldown), swing-reach-matches-hit-parts (reach of a made-up entry with one hit part of known size is correct within 0.5 stud), rig-restores-grip (use the test player's character and a dummy Tool with a Handle: begin, setT 0.5, finish; RightGrip is enabled again, the weld is gone, the Trail is off). Destroy everything the test makes. Follow the marker rules in CONTRACT.",
       "outputs": [
-        "src/shared/SwingPose.luau",
-        "src/shared/WeaponRig.luau",
+        "src/shared/Weapon/SwingPose.luau",
+        "src/shared/Weapon/WeaponRig.luau",
         "src/server/tests/SwingCoreTest.server.luau"
       ],
       "depends_on": [
@@ -115,10 +115,10 @@
       "id": "weapon-model",
       "title": "Weapon model builder, server effects and their test",
       "model": "coder-strong",
-      "description": "Write src/shared/WeaponModel.luau, src/shared/WorldFx.luau and src/server/tests/WeaponModelTest.server.luau as CONTRACT describes (WeaponModel, WorldFx). Effects destroy themselves and never error on a missing model. Header KIND core. Tests: weapon-model-builds-parts (a made-up look with 6 parts, 2 hit parts and a trail: the parent has a Handle, every part is welded, CanCollide false, hit parts carry the WeaponHit attribute, the SwingTrail has two attachments), fx-ring-created-and-removed (a Part appears in the server fx folder and is gone after FX_RING_SECONDS + 1 s), fx-flash-created-and-removed (a Highlight appears on a dummy model and is gone), fx-arc-created-and-removed. Destroy everything the test makes. Follow the marker rules in CONTRACT.",
+      "description": "Write src/shared/Weapon/WeaponModel.luau, src/shared/fx/WorldFx.luau and src/server/tests/WeaponModelTest.server.luau as CONTRACT describes (WeaponModel, WorldFx). Effects destroy themselves and never error on a missing model. Header KIND core. Tests: weapon-model-builds-parts (a made-up look with 6 parts, 2 hit parts and a trail: the parent has a Handle, every part is welded, CanCollide false, hit parts carry the WeaponHit attribute, the SwingTrail has two attachments), fx-ring-created-and-removed (a Part appears in the server fx folder and is gone after FX_RING_SECONDS + 1 s), fx-flash-created-and-removed (a Highlight appears on a dummy model and is gone), fx-arc-created-and-removed. Destroy everything the test makes. Follow the marker rules in CONTRACT.",
       "outputs": [
-        "src/shared/WeaponModel.luau",
-        "src/shared/WorldFx.luau",
+        "src/shared/Weapon/WeaponModel.luau",
+        "src/shared/fx/WorldFx.luau",
         "src/server/tests/WeaponModelTest.server.luau"
       ],
       "depends_on": [
@@ -154,9 +154,9 @@
       "id": "enemy-factory",
       "title": "Enemy factory and its test",
       "model": "coder-strong",
-      "description": "Write src/shared/EnemyFactory.luau: create(entry, wave) returns an enemy Model. Default look: built in code from entry.style (a HumanoidRootPart set as PrimaryPart, a Head welded on, a Humanoid with MaxHealth and Health = entry.health x the wave's healthMultiplier and WalkSpeed = entry.speed x speedMultiplier; wave is the wave entry). Own model: if a Model named entry.id is in ServerStorage.<enemy models folder name from Config> and has a Humanoid and a HumanoidRootPart, clone it and set health and speed in the same way (always read the models folder name from Config; never write it as a string); otherwise use the default look and print one warning. Tag the model with the Enemy tag and set the EnemyId attribute. The factory does not parent the model. Also write src/server/tests/EnemyFactoryTest.server.luau with tests enemy-default-look (model has root part, head, humanoid with the expected health) and enemy-own-model (build a temporary model named like a catalog enemy id in the models folder, check that create returns a clone of it, then destroy it). Follow the marker rules in CONTRACT.md. If entry.weapon has look.parts, build the enemy weapon as CONTRACT section 'Enemy construction' says (a Model named Weapon, WeaponModel.populate, an IdleWeld at the first keyframe pose). Add the test enemy-weapon-built (a made-up enemy entry with a weapon of 5 parts: the model has Weapon.Handle, an IdleWeld, and hit parts with the WeaponHit attribute).",
+      "description": "Write src/shared/Enemy/EnemyFactory.luau: create(entry, wave) returns an enemy Model. Default look: built in code from entry.style (a HumanoidRootPart set as PrimaryPart, a Head welded on, a Humanoid with MaxHealth and Health = entry.health x the wave's healthMultiplier and WalkSpeed = entry.speed x speedMultiplier; wave is the wave entry). Own model: if a Model named entry.id is in ServerStorage.<enemy models folder name from Config> and has a Humanoid and a HumanoidRootPart, clone it and set health and speed in the same way (always read the models folder name from Config; never write it as a string); otherwise use the default look and print one warning. Tag the model with the Enemy tag and set the EnemyId attribute. The factory does not parent the model. Also write src/server/tests/EnemyFactoryTest.server.luau with tests enemy-default-look (model has root part, head, humanoid with the expected health) and enemy-own-model (build a temporary model named like a catalog enemy id in the models folder, check that create returns a clone of it, then destroy it). Follow the marker rules in CONTRACT.md. If entry.weapon has look.parts, build the enemy weapon as CONTRACT section 'Enemy construction' says (a Model named Weapon, WeaponModel.populate, an IdleWeld at the first keyframe pose). Add the test enemy-weapon-built (a made-up enemy entry with a weapon of 5 parts: the model has Weapon.Handle, an IdleWeld, and hit parts with the WeaponHit attribute).",
       "outputs": [
-        "src/shared/EnemyFactory.luau",
+        "src/shared/Enemy/EnemyFactory.luau",
         "src/server/tests/EnemyFactoryTest.server.luau"
       ],
       "depends_on": [
