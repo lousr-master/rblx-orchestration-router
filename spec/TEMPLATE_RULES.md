@@ -30,3 +30,5 @@ TEMPLATE RULES (every task follows these)
 
 15\. A catalog whose entries have a physical size gets one row in the CONTRACT.md Limits table: the catalog, the measure (extent or extent:x|y|z|max) and the limit as Config.NAME. The checks measure every entry and fail the task that writes one over its limit; a part rotated off the axis is reported, not guessed.
 
+16\. Bind every service with game:GetService; a bare name fails Selene, tests too.
+
