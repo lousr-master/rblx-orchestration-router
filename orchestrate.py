@@ -956,6 +956,131 @@ def playtest_step(task, cfg, raw_dir, attempt, result, tasks=(), state=None, sta
         parts.append("Playtest Output errors owned by this task:\n" + "\n".join(own_errors))
     return "\n".join(parts)
 
+
+def reverify_failed_playtests(results, by_id, cfg, run_dir, tasks=(), state=None):
+    """Replay the playtest once for tasks whose last round failed only the playtest.
+
+    Every playtest runs the whole project's test scripts, and tasks run in parallel, so an early
+    task is judged while a later task has not written its modules yet, or while another task is
+    rewriting a file the test loads. Once the queue is drained, replay each such playtest once on
+    the finished tree. No model call is made: a pass is a pass, and a fail keeps fresh evidence.
+    """
+    if not results:
+        return [], []
+    state = state if state is not None else {}
+    raw_dir = run_dir / "raw"
+    replayed = []
+    for r in results:
+        if r.get("status") != "needs_review":
+            continue
+        task = by_id.get(r.get("id"))
+        if not task or not (task.get("playtest") or {}).get("tests"):
+            continue
+        kinds = set(r.get("failure_kinds") or [])
+        if "playtest" not in kinds or kinds & {"check", "format", "build", "infra"}:
+            continue
+        if not str(r.get("playtest") or "").startswith("fail"):
+            continue
+        attempt = int(r.get("attempts") or 0) + 1
+        r.pop("other_task_log_errors", None)
+        log(f"[{r['id']}] re-verifying the playtest on the finished tree (round {attempt})...")
+        outcome = playtest_step(task, cfg, raw_dir, attempt, r, tasks=tasks, state=state)
+        if outcome == "stop":
+            r["reverified"] = "fail"
+            r["notes"].append(
+                f"re-verified after the queue drained: the replay could not run (round {attempt})"
+            )
+            continue
+        if outcome is None and r.get("playtest") == "pass":
+            r["status"] = "ok"
+            r["playtest"] = "pass (re-verified after the run)"
+            r["errors"] = []
+            r["failure_kinds"] = []
+            r["reverified"] = "pass"
+            r["notes"].append(
+                f"re-verified after the queue drained: playtest passed (round {attempt}); "
+                "the earlier failure was judged on a half-written tree"
+            )
+            state[r["id"]] = "ok"
+            own_pe = state.get("_playtest_errors")
+            if isinstance(own_pe, dict):
+                own_pe.pop(r["id"], None)
+                if not own_pe:
+                    state.pop("_playtest_errors", None)
+            own_src = state.get("_playtest_error_sources")
+            if isinstance(own_src, dict):
+                own_src.pop(r["id"], None)
+                if not own_src:
+                    state.pop("_playtest_error_sources", None)
+            replayed.append(r["id"])
+            log(f"[{r['id']}] re-verified: playtest PASS")
+        elif outcome:
+            r["errors"] = [fail("playtest", outcome)]
+            r["failure_kinds"] = failure_kinds(r["errors"])
+            r["reverified"] = "fail"
+            r["notes"].append(
+                f"re-verified after the queue drained: still failing (round {attempt})"
+            )
+            log(f"[{r['id']}] re-verified: still failing")
+        for oid, lines in (r.get("other_task_log_errors") or {}).items():
+            pe = state.setdefault("_playtest_errors", {})
+            cur = pe.setdefault(oid, [])
+            for ln in lines:
+                if ln not in cur:
+                    cur.append(ln)
+            srcs = state.setdefault("_playtest_error_sources", {}).setdefault(oid, [])
+            if r["id"] not in srcs:
+                srcs.append(r["id"])
+            state[oid] = "needs_review"
+            owner = next((x for x in results if x.get("id") == oid), None)
+            if owner is not None:
+                owner["status"] = "needs_review"
+                owner.setdefault("errors", []).extend(lines)
+
+    # A cross-task mark is only cleared when the log that reported it has been replayed clean and
+    # the owner itself is not failing: its files were checked and passed, only the log blamed it.
+    replayed_pass = set(replayed)
+    still_logged = set()
+    for r in results:
+        still_logged.update((r.get("other_task_log_errors") or {}).keys())
+    pe = state.get("_playtest_errors")
+    sources = state.get("_playtest_error_sources") or {}
+    cleared = []
+    if isinstance(pe, dict):
+        for oid in list(pe):
+            if oid in still_logged:
+                continue
+            src = set(sources.get(oid) or ())
+            if not src or not src <= replayed_pass:
+                continue
+            owner = next((x for x in results if x.get("id") == oid), None)
+            if owner is None or owner.get("status") != "needs_review":
+                continue
+            if owner.get("failure_kinds") or owner.get("playtest") or owner.get("studio_build"):
+                continue
+            old = [str(x).splitlines()[0] for x in (owner.get("errors") or ()) if str(x).strip()]
+            owner["status"] = "ok"
+            owner["errors"] = []
+            owner["failure_kinds"] = []
+            owner["reverified"] = "cleared"
+            owner.setdefault("notes", []).append(
+                "cross-task playtest mark cleared: the log that reported it now passes "
+                f"(replayed: {', '.join(sorted(src))})"
+            )
+            if old:
+                owner["notes"].append("cleared lines: " + " | ".join(old[:3]))
+            del pe[oid]
+            sources.pop(oid, None)
+            state[oid] = "ok"
+            cleared.append(oid)
+            log(f"[{oid}] cross-task playtest mark cleared")
+        if not pe:
+            state.pop("_playtest_errors", None)
+        if isinstance(state.get("_playtest_error_sources"), dict) and not state["_playtest_error_sources"]:
+            state.pop("_playtest_error_sources", None)
+    return replayed, cleared
+
+
 BUILD_SCRIPT_DENY = [
     (re.compile(r"\.Source\b"), ".Source (script contents)"),
     (re.compile(r"\bloadstring\b"), "loadstring"),
@@ -3250,6 +3375,11 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
                                 del pe[t["id"]]
                                 if not pe:
                                     del state["_playtest_errors"]
+                            srcs = state.get("_playtest_error_sources")
+                            if isinstance(srcs, dict) and t["id"] in srcs:
+                                del srcs[t["id"]]
+                                if not srcs:
+                                    del state["_playtest_error_sources"]
                         elif r["status"] == "paused":
                             stop_reason = stop_reason or "exhausted"
                             if r.get("pause_wait_s") is not None:
@@ -3264,6 +3394,9 @@ def run_all(selected, by_id, state, router, cfg, spec, contract, run_dir, parall
                             for ln in err_lines:
                                 if ln not in cur:
                                     cur.append(ln)
+                            srcs = state.setdefault("_playtest_error_sources", {}).setdefault(oid, [])
+                            if t["id"] not in srcs:
+                                srcs.append(t["id"])
                             state[oid] = "needs_review"
                             if oid not in selected_ids:
                                 # A selected owner is judged by its own run; adding it to the
@@ -3402,6 +3535,16 @@ def run_phases(phases, selected, by_id, state, router, cfg, spec, run_dir, paral
         if checkpoint:
             git_checkpoint(ph_id, root=root)
 
+    if stop_reason is None:
+        replayed, cleared = reverify_failed_playtests(
+            all_results, by_id, cfg, run_dir, tasks=tasks, state=state
+        )
+        if replayed or cleared:
+            REPORTS_DIR.mkdir(exist_ok=True)
+            STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+            print(f"re-verified after the run: {len(replayed)} playtest(s) passed, "
+                  f"{len(cleared)} cross-task mark(s) cleared")
+
     return all_results, all_skipped, time.monotonic() - t_all, phase_runs, stop_reason
 
 
@@ -3453,6 +3596,18 @@ def write_report(results, run_dir, skipped, router,
     if requeues:
         lines.append("Owner re-queued, dependents not re-verified: " + "; ".join(
             f"{q['task']} -> {q['owner']} ({q['evidence']})" for q in requeues))
+    re_pass = [r["id"] for r in results if r.get("reverified") == "pass"]
+    re_clear = [r["id"] for r in results if r.get("reverified") == "cleared"]
+    re_fail = [r["id"] for r in results if r.get("reverified") == "fail"]
+    if re_pass or re_clear or re_fail:
+        bits = []
+        if re_pass:
+            bits.append("playtest passed: " + ", ".join(re_pass))
+        if re_clear:
+            bits.append("cross-task mark cleared: " + ", ".join(re_clear))
+        if re_fail:
+            bits.append("still failing: " + ", ".join(re_fail))
+        lines.append("Re-verified after the run (one replay on the finished tree): " + "; ".join(bits))
     gaps = [r["foundation_gap"] for r in results if r.get("foundation_gap")]
     if gaps:
         lines.append("Foundation gaps: " + " | ".join(gaps))

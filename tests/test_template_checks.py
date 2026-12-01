@@ -1106,6 +1106,121 @@ class TemplateChecksTests(unittest.TestCase):
         )
         self.assertIn("Infinite yield line", seen[0])
 
+    # End-of-run replay: a playtest judged on a half-written tree is replayed once and can pass.
+    def test_reverify_replays_playtest_on_the_finished_tree(self):
+        (self.dir / "fake_pt.py").write_text(
+            "import pathlib, sys\n"
+            "p = pathlib.Path('pt_reverify.txt')\n"
+            "n = int(p.read_text()) if p.exists() else 0\n"
+            "p.write_text(str(n + 1))\n"
+            "if n == 0:\n"
+            "    sys.stdout.write('12:00:00.000  PIPELINE_DONE\\n')\n"
+            "else:\n"
+            "    sys.stdout.write('12:00:00.000  PIPELINE_PASS: t1-ok\\n')\n"
+            "    sys.stdout.write('12:00:00.100  PIPELINE_DONE\\n')\n",
+            encoding="utf-8",
+        )
+        cfg = {
+            "default_model": "a", "max_attempts": 1,
+            "models": {"a": {"base_url": self.mock.url("a"), "model": "model-a",
+                             "api_key_env": "TEST_KEY"}},
+            "playtest": {"command": [sys.executable, "fake_pt.py"], "timeout": 60},
+        }
+        tasks = [{"id": "t1", "title": "t1", "description": "d",
+                  "outputs": ["src/shared/T1.luau"], "depends_on": [],
+                  "playtest": {"tests": ["t1-ok"]}}]
+        (self.dir / "pipeline.config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (self.dir / "spec" / "tasks.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+        self.mock.script("a", ok(text=(
+            "=== FILE: src/shared/T1.luau ===\n"
+            + make_file("src/shared/T1.luau", "t1", "core")
+            + "=== END FILE ===\n=== SUMMARY ===\nok\n=== END SUMMARY ===")))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        st = json.loads((self.dir / "reports" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st["t1"], "ok")
+        self.assertEqual(self.mock.calls["a"], 1)
+        report = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("Re-verified after the run", report)
+        self.assertIn("playtest passed: t1", report)
+        self.assertIn("### t1 - OK", report)
+        self.assertTrue(list((self.dir / "reports").glob("*/raw/t1.playtest2.txt")))
+
+    # A task whose last round failed a file check is not replayed: the model must fix the files.
+    def test_reverify_skips_tasks_that_failed_a_file_check(self):
+        (self.dir / "fake_pt.py").write_text("import sys\nsys.stdout.write('PIPELINE_DONE\\n')\n",
+                                             encoding="utf-8")
+        cfg = {
+            "default_model": "a", "max_attempts": 1,
+            "models": {"a": {"base_url": self.mock.url("a"), "model": "model-a",
+                             "api_key_env": "TEST_KEY"}},
+            "playtest": {"command": [sys.executable, "fake_pt.py"], "timeout": 60},
+        }
+        tasks = [{"id": "t1", "title": "t1", "description": "d",
+                  "outputs": ["src/shared/T1.luau"], "depends_on": [],
+                  "playtest": {"tests": ["t1-ok"]}}]
+        (self.dir / "pipeline.config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (self.dir / "spec" / "tasks.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+        self.mock.script("a", ok(text="no file blocks here"))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        st = json.loads((self.dir / "reports" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st["t1"], "needs_review")
+        self.assertFalse(list((self.dir / "reports").glob("*/raw/t1.playtest*.txt")))
+        report = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
+        self.assertNotIn("Re-verified after the run", report)
+
+    # A cross-task mark is cleared only when the log that reported it was replayed clean.
+    def test_reverify_clears_a_cross_task_mark_from_a_failed_log(self):
+        (self.dir / "fake_pt.py").write_text(
+            "import pathlib, sys\n"
+            "p = pathlib.Path('pt_cross.txt')\n"
+            "n = int(p.read_text()) if p.exists() else 0\n"
+            "p.write_text(str(n + 1))\n"
+            "if n == 0:\n"
+            "    sys.stdout.write('12:00:00.100  Infinite yield possible on Workspace:WaitForChild(\"HudBad\")' + chr(10))\n"
+            "    sys.stdout.write('12:00:00.101  Stack Begin' + chr(10))\n"
+            "    sys.stdout.write(\"12:00:00.102  Script 'Players.P1.PlayerScripts.Client.Hud', Line 8\" + chr(10))\n"
+            "    sys.stdout.write('12:00:00.103  Stack End' + chr(10))\n"
+            "    sys.stdout.write('12:00:00.200  PIPELINE_DONE' + chr(10))\n"
+            "else:\n"
+            "    sys.stdout.write('12:00:00.200  PIPELINE_PASS: pt-ok' + chr(10))\n"
+            "    sys.stdout.write('12:00:00.300  PIPELINE_DONE' + chr(10))\n",
+            encoding="utf-8",
+        )
+        cfg = {
+            "default_model": "a", "max_attempts": 1, "max_parallel": 1,
+            "models": {"a": {"base_url": self.mock.url("a"), "model": "model-a",
+                             "api_key_env": "TEST_KEY"}},
+            "playtest": {"command": [sys.executable, "fake_pt.py"], "timeout": 60},
+        }
+        tasks = [
+            {"id": "hud", "title": "hud", "description": "d",
+             "outputs": ["src/client/Hud.client.luau"], "depends_on": []},
+            {"id": "pt", "title": "pt", "description": "d",
+             "outputs": ["src/server/tests/PtTest.server.luau"], "depends_on": ["hud"],
+             "playtest": {"tests": ["pt-ok"]}},
+        ]
+        (self.dir / "pipeline.config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (self.dir / "spec" / "tasks.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+        self.mock.script("a",
+                         ok(text=("=== FILE: src/client/Hud.client.luau ===\n"
+                                  + make_file("src/client/Hud.client.luau", "hud", "core")
+                                  + "=== END FILE ===\n=== SUMMARY ===\nok\n=== END SUMMARY ===")),
+                         ok(text=("=== FILE: src/server/tests/PtTest.server.luau ===\n"
+                                  + make_file("src/server/tests/PtTest.server.luau", "pt", "test")
+                                  + "=== END FILE ===\n=== SUMMARY ===\nok\n=== END SUMMARY ===")))
+        r = self.run_orch()
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        st = json.loads((self.dir / "reports" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(st["pt"], "ok")
+        self.assertEqual(st["hud"], "ok")
+        self.assertNotIn("_playtest_errors", st)
+        report = (self.dir / "reports" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("cross-task mark cleared: hud", report)
+        self.assertIn("### hud - OK", report)
+        self.assertNotIn("NEEDS_REVIEW", report)
+
     # Item 17.3: init.luau GetChildren loader warning
     def test_loader_check_getchildren_item17_3(self):
         good = make_file("src/shared/Catalog/Enemies/init.luau", "t1", "core",

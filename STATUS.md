@@ -59,6 +59,8 @@ As of 2026-11-24. Companion docs: `HOW_IT_WORKS.md`, `README.md`, `ROUTER_DESIGN
 
 - A forced run used to leave tasks unrun: `run_all` added the *owner* of another task's playtest-log error (a stale `WaitForChild` in `WeaponVariants/Sweep`, say) to the skip set, and `run_phases` re-entered it with a filtered remainder, so the dependents of a failing task were skipped even though `--force` had selected them. Now `--force` never skips a selected task, and only an owner that is *not* selected in this run joins the skip set; the `needs_review` mark and the evidence in `_playtest_errors` are unchanged.
 
+- End-of-run replay: a task whose last round failed only its playtest is replayed once after the queue drains, on the finished tree, with no model call (`reverify_failed_playtests`); a pass flips it to `ok`, a fail keeps fresh evidence. A cross-task mark in `_playtest_errors` is cleared only when the log that reported it has been replayed clean and the owner has no failure of its own (`_playtest_error_sources` records who reported it). Run 20261129-221302's four stale verdicts were played before `EnemyFactory` existed; `template-test`'s 22:55 log already passed those markers.
+
 ## Known weak spots
 - NVIDIA NIM free accounts may have credit limits (`HTTP 402`), occasional timeouts/HTTP errors, and lagged Gemini on spatial/config tasks.
 - Automated tests verify logic, not visual feel (Sword `Grip` alignment, enemy rig look, and sparse `Config.luau` still show in manual Play).
